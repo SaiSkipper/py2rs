@@ -48,10 +48,14 @@ def closure(wanted: set[str]) -> list[str]:
 
 # ------------------------------------------------------------------ unicode
 
-def _ranges(pred) -> list[tuple[int, int]]:
+# These two are also asked about ASCII characters (by the final-sigma rule).
+FROM_ZERO = {"cased", "case_ignorable"}
+
+
+def _ranges(pred, first: int = 0x80) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     start = None
-    for cp in range(0x80, sys.maxunicode + 1):
+    for cp in range(first, sys.maxunicode + 1):
         ok = pred(chr(cp))
         if ok and start is None:
             start = cp
@@ -91,7 +95,7 @@ PREDICATES = {
 
 @functools.cache
 def _table(name: str) -> str:
-    rows = _ranges(PREDICATES[name])
+    rows = _ranges(PREDICATES[name], 0 if name in FROM_ZERO else 0x80)
     body = ",".join(f"(0x{a:x},0x{b:x})" for a, b in rows)
     return f"    const {name.upper()}: &[(u32, u32)] = &[{body}];\n" \
            f"    pub fn {name}(c: char) -> bool {{ in_ranges({name.upper()}, c) }}\n"

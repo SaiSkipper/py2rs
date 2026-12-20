@@ -75,8 +75,9 @@ class Ex:
 
     @property
     def paren(self) -> str:
-        if self.lit and self.type == FLOAT and not self.code.startswith(("f64::", "std::")):
-            code = self.code if self.code.endswith("_f64") else self.code + "_f64"
+        if self.lit and self.type in (FLOAT, INT) and not self.code.startswith(("f64::", "std::")):
+            suffix = "_f64" if self.type == FLOAT else "_i64"
+            code = self.code if self.code.endswith(suffix) else self.code + suffix
             return f"({code})" if code.startswith("-") else code
         return self.code if self.atom else f"({self.code})"
 
@@ -1263,7 +1264,7 @@ class Translator:
                             "(it would print without .0), so write a float such as 1.0 or use float(...)")
         if want == INT and ex.type == BOOL:
             self.fail(node, f"{what} is an int but gets a bool; Python keeps it a bool (it prints True)")
-        self.fail(node, f"{what} is {want} but gets {ex.type}")
+        self.fail(node, f"{what} should be {want} but is {ex.type}")
 
     def assign_to(self, target: ast.expr, value: Ex, node: ast.AST) -> None:
         if isinstance(target, ast.Name):
@@ -1616,7 +1617,7 @@ class Translator:
         for e, ex in zip(node.elts, items):
             if isinstance(e, ast.Starred):
                 self.fail(e, "*unpacking in a list is not supported")
-            self.check_assignable(t, ex, e, "this list's items")
+            self.check_assignable(t, ex, e, "an item of this list")
         if t == NONE:
             self.fail(node, "None values are not supported")
         return Ex(f"py::List::new(vec![{', '.join(i.own for i in items)}])", ListT(t))
@@ -1669,7 +1670,7 @@ class Translator:
         for e, ex in zip(node.elts, items):
             if isinstance(e, ast.Starred):
                 self.fail(e, "*unpacking in a set is not supported")
-            self.check_assignable(t, ex, e, "this set's items")
+            self.check_assignable(t, ex, e, "an item of this set")
         if not hashable(t):
             self.fail(node, f"set items must be int, str, bool or tuples of them, not {t}")
         return Ex(f"py::Set::new(vec![{', '.join(i.own for i in items)}])", SetT(t))
@@ -1877,7 +1878,7 @@ class Translator:
             if type(v) is int:
                 if not -(2 ** 63) <= v < 2 ** 63:
                     self.fail(node, "this int does not fit in 64 bits (py2rs uses i64)")
-                return Ex(str(v), INT, atom=False)
+                return Ex(str(v), INT, atom=False, lit=True)
             return self.float_ex(v)
         x = self.expr(node.operand)
         op = node.op

@@ -558,6 +558,65 @@ pub fn round_int_to(x: i64, n: i64) -> i64 {
     result as i64
 }
 
+/// The exact decimal digits of a float when there are at most 39 of them:
+/// x = m * 2^e, so the digits are those of m * 2^e or m * 5^-e.
+fn exact_short_digits(x: f64) -> Option<(Vec<u8>, i32)> {
+    let bits = x.abs().to_bits();
+    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & ((1u64 << 52) - 1);
+    let (mut m, mut e) = if exp_bits == 0 { (frac, -1074) } else { (frac | (1u64 << 52), exp_bits - 1075) };
+    if m == 0 {
+        return None;
+    }
+    while m & 1 == 0 {
+        m >>= 1;
+        e += 1;
+    }
+    let (n, scale): (u128, i32) = if e >= 0 {
+        if e > 74 {
+            return None;
+        }
+        ((m as u128) << e, 0)
+    } else {
+        let k = (-e) as u32;
+        if k > 32 {
+            return None;
+        }
+        ((m as u128).checked_mul(5u128.pow(k))?, -(k as i32))
+    };
+    let text = n.to_string();
+    let mut digits: Vec<u8> = text.bytes().map(|b| b - b'0').collect();
+    let decpt = digits.len() as i32 + scale;
+    while digits.last() == Some(&0) {
+        digits.pop();
+    }
+    Some((digits, decpt))
+}
+
+/// The shortest digits that read back as x, choosing like CPython's repr
+/// (David Gay's dtoa, mode 0): Rust's shortest output has the right length;
+/// on an exact tie CPython takes the even last digit, Rust may round up.
+fn shortest_digits(x: f64) -> (String, i32) {
+    let s = format!("{:e}", x.abs());
+    let (mant, exp) = s.split_once('e').unwrap();
+    let digits: String = mant.chars().filter(char::is_ascii_digit).collect();
+    let decpt = exp.parse::<i32>().unwrap() + 1;
+    let n = digits.len() as i32;
+    if let Some((exact, edecpt)) = exact_short_digits(x) {
+        if exact.len() as i32 == n + 1 && exact.last() == Some(&5) {
+            let (r, rdecpt) = round_digits(&exact, edecpt, n - edecpt);
+            if !r.is_empty() {
+                let text: String = r.iter().map(|d| (b'0' + d) as char).collect();
+                let back: f64 = format!("0.{}e{}", text, rdecpt).parse().unwrap();
+                if back == x.abs() {
+                    return (text, rdecpt);
+                }
+            }
+        }
+    }
+    (digits, decpt)
+}
+
 /// `repr(x)` for a float: the shortest string that reads back the same.
 pub fn float_repr(x: f64) -> String {
     if x.is_nan() {
@@ -569,10 +628,7 @@ pub fn float_repr(x: f64) -> String {
     if x == 0.0 {
         return if x.is_sign_negative() { "-0.0" } else { "0.0" }.into();
     }
-    let s = format!("{:e}", x.abs());
-    let (mant, exp) = s.split_once('e').unwrap();
-    let digits: String = mant.chars().filter(char::is_ascii_digit).collect();
-    let decpt = exp.parse::<i32>().unwrap() + 1;
+    let (digits, decpt) = shortest_digits(x);
     let mut out = String::new();
     if x < 0.0 {
         out.push('-');
