@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "py2rs"
+version = "0.1.0"
+description = "Translate typed Python into Rust that behaves exactly the same, or refuse with the line and the reason."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["ruff>=0.6"]
+
+[project.scripts]
+py2rs = "py2rs.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/py2rs"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
