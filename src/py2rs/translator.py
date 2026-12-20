@@ -2717,9 +2717,12 @@ class Translator:
             self.note_text(sep)
         args = [self.expr(a) for a in node.args]
         lets = []
-        if len(args) > 1 and not all(self.pure(a) for a in args[1:]):
-            # Python evaluates every argument before converting any to text,
-            # so a later argument can change what an earlier one prints.
+        scalar = (INT, FLOAT, BOOL, STR)
+        if any(args[i].type not in scalar and not all(self.pure(x) for x in args[i + 1:])
+               for i in range(len(args) - 1)):
+            # Python evaluates every argument before converting any to text, so a
+            # later argument can change what an earlier list or object prints.
+            # (Numbers and strings are values: their text cannot change.)
             bound = []
             for a in args:
                 t = self.tmp("arg")

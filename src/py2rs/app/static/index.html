@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="py2rs-token" content="{{TOKEN}}">
+<title>py2rs</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <img src="icon.svg" alt="" width="26" height="26">
+    <span class="wordmark">py2rs</span>
+    <span class="version">{{VERSION}}</span>
+  </div>
+  <label class="examples">
+    <span>Example</span>
+    <select id="example" aria-label="Load an example program">
+      <option value="">Your own code</option>
+    </select>
+  </label>
+  <div class="actions">
+    <span id="toolchain" class="toolchain" aria-live="polite"></span>
+    <button id="run" class="run" type="button" title="Run the Python program and the Rust translation (Ctrl+Enter)">
+      Run both <kbd>Ctrl Enter</kbd>
+    </button>
+  </div>
+</header>
+
+<main class="desk">
+  <section class="pane python" aria-labelledby="py-title">
+    <div class="pane-head">
+      <h2 id="py-title">Python</h2>
+      <span id="py-meta" class="meta">Type-annotated Python. It translates as you type.</span>
+    </div>
+    <div class="editor" id="editor">
+      <div class="gutter" id="py-gutter" aria-hidden="true"></div>
+      <div class="code-wrap">
+        <pre class="code highlight" id="py-highlight" aria-hidden="true"></pre>
+        <textarea id="source" class="code input" spellcheck="false" autocomplete="off" autocapitalize="off"
+                  aria-label="Python source" wrap="off"></textarea>
+      </div>
+    </div>
+    <details class="stdin" id="stdin-box">
+      <summary>Program input</summary>
+      <textarea id="stdin" spellcheck="false" placeholder="Lines that input() will read, one per line"
+                aria-label="Program input for input()"></textarea>
+    </details>
+  </section>
+
+  <section class="pane rust" aria-labelledby="rs-title">
+    <div class="pane-head">
+      <h2 id="rs-title">Rust</h2>
+      <span id="rs-meta" class="meta"></span>
+      <span class="tools">
+        <button type="button" id="copy" class="ghost">Copy</button>
+        <button type="button" id="save" class="ghost">Save .rs</button>
+      </span>
+    </div>
+    <div class="rust-body" id="rust-body">
+      <div class="editor readonly">
+        <div class="gutter" id="rs-gutter" aria-hidden="true"></div>
+        <div class="code-wrap">
+          <pre class="code highlight" id="rs-code" tabindex="0" aria-label="Generated Rust"></pre>
+        </div>
+      </div>
+    </div>
+    <div class="refusal" id="refusal" hidden>
+      <h3>Not translated</h3>
+      <p id="refusal-message"></p>
+      <pre id="refusal-where"></pre>
+      <p class="hint">py2rs translates only what it can match exactly, and refuses the rest.
+        Change this line and the translation comes back as you type.</p>
+    </div>
+  </section>
+
+  <section class="outputs" aria-label="Program output">
+    <div class="out python-out">
+      <div class="out-head"><h2>Python output</h2><span class="meta" id="py-run-meta"></span></div>
+      <pre id="py-out" class="out-text" tabindex="0"></pre>
+    </div>
+
+    <div class="verdict" id="verdict" data-state="idle" aria-live="polite">
+      <div class="seal">
+        <strong id="verdict-word">Run</strong>
+        <span id="verdict-note">to compare both outputs</span>
+      </div>
+    </div>
+
+    <div class="out rust-out">
+      <div class="out-head"><h2>Rust output</h2><span class="meta" id="rs-run-meta"></span></div>
+      <pre id="rs-out" class="out-text" tabindex="0"></pre>
+    </div>
+  </section>
+</main>
+</body>
+</html>

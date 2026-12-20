@@ -1,0 +1,86 @@
+"""The app's server answers its own page only, and serves translations and examples.
+
+Run: python -m unittest discover -s tests   (needs no Rust compiler)
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import sys
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from http.server import ThreadingHTTPServer  # noqa: E402
+
+from py2rs.app import server  # noqa: E402
+
+
+class AppServer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = server.App()
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cls.app))
+        cls.app.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def request(self, method: str, path: str, body: dict | None = None, token: str | None = "own",
+                host: str | None = None) -> tuple[int, bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.app.port, timeout=10)
+        headers = {"Host": host or f"127.0.0.1:{self.app.port}"}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        if token:
+            headers["X-Py2rs-Token"] = self.app.token if token == "own" else token
+        conn.request(method, path, body=data, headers=headers)
+        r = conn.getresponse()
+        out = (r.status, r.read())
+        conn.close()
+        return out
+
+    def test_page_carries_the_token(self) -> None:
+        status, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn(self.app.token.encode(), body)
+
+    def test_static_files_only_from_the_static_folder(self) -> None:
+        self.assertEqual(self.request("GET", "/app.js")[0], 200)
+        self.assertEqual(self.request("GET", "/../server.py")[0], 404)
+        self.assertEqual(self.request("GET", "/%2e%2e/server.py")[0], 404)
+
+    def test_api_needs_the_token(self) -> None:
+        self.assertEqual(self.request("POST", "/api/translate", {"source": "print(1)"}, token=None)[0], 403)
+        self.assertEqual(self.request("POST", "/api/run", {"source": "print(1)"}, token="guess")[0], 403)
+
+    def test_other_hosts_are_refused(self) -> None:
+        # A page on another site that resolves to 127.0.0.1 (DNS rebinding) sends its own Host.
+        self.assertEqual(self.request("GET", "/", host="evil.example:80")[0], 403)
+        self.assertEqual(self.request("POST", "/api/ping", {}, host="evil.example")[0], 403)
+
+    def test_translate(self) -> None:
+        status, body = self.request("POST", "/api/translate", {"source": "print(-7 // 2)\n"})
+        self.assertEqual(status, 200)
+        self.assertIn("py::floordiv", json.loads(body)["rust"])
+        status, body = self.request("POST", "/api/translate", {"source": "import os\n"})
+        err = json.loads(body)["error"]
+        self.assertEqual((err["kind"], err["line"]), ("unsupported", 1))
+
+    def test_examples(self) -> None:
+        status, body = self.request("POST", "/api/examples", {})
+        names = [e["name"] for e in json.loads(body)["examples"]]
+        self.assertEqual(names, server.EXAMPLE_ORDER)
+
+
+if __name__ == "__main__":
+    unittest.main()

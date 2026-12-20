@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: Random programs for the fuzz test
+        default: "200"
+
+permissions:
+  contents: read
+
+jobs:
+  python-vs-rust:
+    name: Python ${{ matrix.python }} vs Rust
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: rustup update stable && rustc --version
+      - name: refusals
+        run: python -m unittest discover -s tests -v
+      - name: every test program and example, in both languages
+        run: python tests/difftest.py
+      - name: random programs, in both languages
+        run: python tests/fuzz.py --seeds ${{ inputs.seeds || '40' }}
+
+  translate:
+    name: translate on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: refusals and the command line
+        run: python -m unittest discover -s tests -v
+      - name: every example translates
+        shell: bash
+        run: |
+          for f in src/py2rs/examples/*.py; do
+            [ "$(basename "$f")" = refused.py ] && continue
+            PYTHONPATH=src python -m py2rs "$f" > /dev/null
+          done

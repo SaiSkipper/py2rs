@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from py2rs import Unsupported, toolchain, translate  # noqa: E402
 
 CASES = ROOT / "tests" / "cases"
+EXAMPLES = ROOT / "src" / "py2rs" / "examples"
 
 
 @dataclass
@@ -45,7 +46,7 @@ def last_line(text: str) -> str:
 
 def run_python(path: Path, stdin: str) -> toolchain.Result:
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
-    r = subprocess.run([sys.executable, "-I", str(path)], input=stdin, capture_output=True,
+    r = subprocess.run([sys.executable, "-I", "-X", "utf8", str(path)], input=stdin, capture_output=True,
                        text=True, encoding="utf-8", env=env, timeout=120)
     return toolchain.Result(r.stdout, r.stderr, r.returncode)
 
@@ -112,7 +113,9 @@ def main() -> int:
     ap.add_argument("-j", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--keep", help="keep build files in this folder")
     args = ap.parse_args()
-    cases = sorted(CASES.glob("*.py"))
+    # The examples shipped with the app are checked too (refused.py is meant to fail).
+    examples = [p for p in sorted(EXAMPLES.glob("*.py")) if p.name != "refused.py"]
+    cases = sorted(CASES.glob("*.py")) + examples
     if args.k:
         cases = [c for c in cases if args.k in c.name]
     outcomes = run_all(cases, args.j, Path(args.keep) if args.keep else None)

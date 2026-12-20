@@ -1,4 +1,4 @@
-"""Command line: python -m py2rs program.py [-o program.rs] [--run]"""
+"""Command line: python -m py2rs program.py [-o program.rs] [--run] | --app | --install-shortcut"""
 
 from __future__ import annotations
 
@@ -20,12 +20,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-o", "--output", help="write the Rust code here instead of standard output")
     ap.add_argument("--run", action="store_true", help="also compile with rustc and run the program")
     ap.add_argument("--app", action="store_true", help="open the desktop app")
+    ap.add_argument("--install-shortcut", action="store_true", help="add the app to the Windows Start Menu")
     ap.add_argument("--version", action="version", version=f"py2rs {__version__}")
     args = ap.parse_args(argv)
 
     if args.app:
         from .app import server
         return server.main()
+    if args.install_shortcut:
+        from .app import shortcut
+        return shortcut.install()
     if not args.file:
         ap.print_usage(sys.stderr)
         return 2
