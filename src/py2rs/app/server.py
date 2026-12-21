@@ -121,21 +121,28 @@ def write_settings(path: Path, update: dict) -> dict:
     return data
 
 
+def _unfinished(r: toolchain.Result) -> str:
+    if r.timed_out:
+        return f"stopped after {RUN_TIMEOUT:.0f} seconds"
+    if r.cut:
+        return f"stopped after printing {toolchain.OUTPUT_LIMIT // 1_000_000} MB"
+    return ""
+
+
 def run_python(source: str, stdin: str) -> dict:
     with tempfile.TemporaryDirectory(prefix="py2rs-") as d:
         path = Path(d) / "program.py"
         path.write_text(source, encoding="utf-8")
-        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
         start = time.perf_counter()
-        try:
-            r = subprocess.run([sys.executable, "-I", "-X", "utf8", str(path)], input=stdin, capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", env=env, cwd=d,
-                               timeout=RUN_TIMEOUT, creationflags=_NO_WINDOW)
-        except subprocess.TimeoutExpired:
-            return {"stdout": "", "stderr": f"stopped after {RUN_TIMEOUT:.0f} seconds", "code": None,
-                    "ms": round(RUN_TIMEOUT * 1000)}
+        # -I: isolated (no PYTHON* variables, no user site), -X utf8: UTF-8
+        # input and output, -u: unbuffered like Rust's line-buffered stdout, so
+        # a program stopped for time still shows what it printed.
+        r = toolchain.run_capped([sys.executable, "-I", "-u", "-X", "utf8", str(path)], stdin.encode("utf-8"),
+                                 RUN_TIMEOUT, cwd=d)
         ms = round((time.perf_counter() - start) * 1000)
-    return {"stdout": r.stdout, "stderr": _last_line(r.stderr), "code": r.returncode, "ms": ms}
+    unfinished = _unfinished(r)
+    return {"stdout": r.stdout, "stderr": unfinished or _last_line(r.stderr), "code": r.code, "ms": ms,
+            "unfinished": bool(unfinished)}
 
 
 _toolchain: toolchain.Toolchain | None = None
@@ -164,14 +171,11 @@ def run_rust(rust: str, stdin: str, checks: bool = False) -> dict:
             return {"error": str(e)}
         compile_ms = round((time.perf_counter() - start) * 1000)
         start = time.perf_counter()
-        try:
-            r = tc.run(exe, stdin, timeout=RUN_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            return {"stdout": "", "stderr": f"stopped after {RUN_TIMEOUT:.0f} seconds", "code": None,
-                    "ms": round(RUN_TIMEOUT * 1000), "compile_ms": compile_ms}
+        r = tc.run(exe, stdin, timeout=RUN_TIMEOUT)
         ms = round((time.perf_counter() - start) * 1000)
-    return {"stdout": r.stdout, "stderr": _rust_error(r.stderr), "code": r.code, "ms": ms,
-            "compile_ms": compile_ms}
+    unfinished = _unfinished(r)
+    return {"stdout": r.stdout, "stderr": unfinished or _rust_error(r.stderr), "code": r.code, "ms": ms,
+            "compile_ms": compile_ms, "unfinished": bool(unfinished)}
 
 
 def _rust_error(stderr: str) -> str:
@@ -204,6 +208,8 @@ def do_run(source: str, stdin: str) -> dict:
     py, rs = out["python"], out["rust"]
     if "error" in rs:
         verdict = "no-rust"
+    elif py.get("unfinished") or rs.get("unfinished"):
+        verdict = "unfinished"  # nothing whole to compare
     elif plain:
         verdict = plain_verdict(py, rs)
     elif rs.get("code") == 3 and rs["stderr"].startswith("py2rs: stopped"):
@@ -284,8 +290,11 @@ def make_handler(app: App):
                 return self._send(403, b"forbidden", "text/plain")
             if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
                 return self._send(415, b"json only", "text/plain")
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > 2_000_000:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self._send(400, b"bad length", "text/plain")
+            if not 0 <= length <= 2_000_000:
                 return self._send(413, b"too large", "text/plain")
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")

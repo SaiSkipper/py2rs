@@ -1889,7 +1889,8 @@ class Clean:
             if shares(lt.item):
                 self.fail(node, "joining lists of lists or objects shares the items in Python")
             if left.kind == "val":
-                return C(f"[{left.code}, {self.own(right, node.right) if right.kind == 'val' else right.code + '.clone()'}].concat()", lt, pure=pure)
+                second = self.own(right, node.right) if right.kind == "val" else right.code + ".clone()"
+                return C(f"[{left.code}, {second}].concat()", lt, pure=pure)
             return C(f"[{self.borrow(left) if left.kind != 'ref' else left.code}, {self.borrow(right)}].concat()",
                      lt, pure=pure)
         self.fail(node, f"the operator {op.__name__} between {lt} and {rt} has no plain Rust form here")
@@ -1929,8 +1930,7 @@ class Clean:
                   ast.BitOr: ("|", BOR), ast.BitXor: ("^", BXOR)}
         if op in simple:
             sym, prec = simple[op]
-            l = par(left, prec) if not left.cast or prec < CAST else par(left, prec)
-            return C(f"{l} {sym} {par(right, prec + 1)}", INT, prec=prec,
+            return C(f"{par(left, prec)} {sym} {par(right, prec + 1)}", INT, prec=prec,
                      nonneg=nonneg and op in (ast.Add, ast.Mult, ast.BitAnd, ast.BitOr),
                      pure=pure)
         k = const_int(node.right) if hasattr(node, "right") else None
@@ -2031,12 +2031,12 @@ class Clean:
             self.fail(node, "ordering containers of floats has no plain Rust form here")
         if sym not in ("==", "!=") and not isinstance(at, (ListT, TupleT)):
             self.fail(node, f"ordering {at} values has no plain Rust form here")
-        l, r = a, b
-        if l.kind in ("ref", "mutref") and r.kind not in ("ref", "mutref"):
-            return f"*{par(l, UNARY)} {sym} {par(r, CMP + 1)}"
-        if r.kind in ("ref", "mutref") and l.kind not in ("ref", "mutref"):
-            return f"{par(l, CMP + 1)} {sym} *{par(r, UNARY)}"
-        return f"{par(l, CMP + 1)} {sym} {par(r, CMP + 1)}"
+        refs = ("ref", "mutref")
+        if a.kind in refs and b.kind not in refs:
+            return f"*{par(a, UNARY)} {sym} {par(b, CMP + 1)}"
+        if b.kind in refs and a.kind not in refs:
+            return f"{par(a, CMP + 1)} {sym} *{par(b, UNARY)}"
+        return f"{par(a, CMP + 1)} {sym} {par(b, CMP + 1)}"
 
     @staticmethod
     def is_call_like(code: str) -> bool:
@@ -2049,8 +2049,6 @@ class Clean:
 
     def str_compare(self, sym: str, a: C, b: C) -> str:
         # char vs one-letter literal: compare chars
-        if a.kind == "char" and b.kind == "str" and b.code.startswith('"'):
-            s = ast.literal_eval(b.code) if False else None
         if a.kind == "char" or b.kind == "char":
             ca = self.char_operand(a)
             cb = self.char_operand(b)
@@ -2133,7 +2131,6 @@ class Clean:
         if isinstance(t, TupleT):
             k = const_int(node.slice)
             k %= len(t.items)
-            kind = "place" if obj.kind in ("place", "val") else obj.kind
             if obj.kind == "ref":
                 return C(f"{par(obj, ATOM)}.{k}", t.items[k], "place" if t.items[k].copy else "ref")
             return C(f"{par(obj, ATOM)}.{k}", t.items[k], "place" if obj.kind != "val" else "val"
@@ -2505,7 +2502,6 @@ class Clean:
 
     def method(self, obj: C, name: str, node: ast.Call) -> C:
         t = obj.type
-        args = node.args
         if isinstance(t, ClassT):
             key = ("m", t.name, name)
             sig = self.all_fns[key][0]
@@ -2655,7 +2651,8 @@ class Clean:
                 cmp = f"|x| *x == {self.own(c)}"
             else:
                 test = None
-                cmp = f"|x| *x == {self.own(c) if c.kind == 'val' else c.code if c.kind == 'str' else '*' + c.code if c.kind == 'ref' else c.code}"
+                rhs = self.own(c) if c.kind == "val" else "*" + c.code if c.kind == "ref" else c.code
+                cmp = f"|x| *x == {rhs}"
             if name == "count":
                 if test is not None:
                     return C(f"{o}.iter().filter({cmp}).count() as i64", INT, prec=CAST, cast=True, nonneg=True)
@@ -2718,7 +2715,9 @@ class Clean:
             if c.type.copy and c.kind == "ref":
                 code = f"*{par(c, UNARY)}"
             else:
-                code = self.own(c, lam.body) if not shares(c.type) else self.fail(lam, "this key has no plain Rust form")
+                if shares(c.type):
+                    self.fail(lam, "this key has no plain Rust form")
+                code = self.own(c, lam.body)
         finally:
             if saved is None:
                 self.fn.vars.pop(param, None)
@@ -2901,7 +2900,8 @@ class Clean:
         if shares(item):
             self.fail(node, "sorted() of lists or objects shares the items in Python")
         injective_key = self.dict_key_in_key(node, src)
-        if isinstance(src, ast.Call) and isinstance(src.func, ast.Attribute) and src.func.attr in ("items", "keys", "values") \
+        if isinstance(src, ast.Call) and isinstance(src.func, ast.Attribute) \
+                and src.func.attr in ("items", "keys", "values") \
                 and isinstance(self.ty(src.func.value), DictT):
             d = self.expr(src.func.value)
             m = src.func.attr
@@ -2917,9 +2917,11 @@ class Clean:
                 vc = "v.clone()" if not dt.value.copy else "*v"
                 code = f"{par(d, ATOM)}.iter().map(|(k, v)| ({kc}, {vc})).collect::<Vec<{rust_type(item)}>>()"
             elif m == "keys":
-                code = f"{par(d, ATOM)}.keys().{'copied' if dt.key.copy else 'cloned'}().collect::<Vec<{rust_type(item)}>>()"
+                take = "copied" if dt.key.copy else "cloned"
+                code = f"{par(d, ATOM)}.keys().{take}().collect::<Vec<{rust_type(item)}>>()"
             else:
-                code = f"{par(d, ATOM)}.values().{'copied' if dt.value.copy else 'cloned'}().collect::<Vec<{rust_type(item)}>>()"
+                take = "copied" if dt.value.copy else "cloned"
+                code = f"{par(d, ATOM)}.values().{take}().collect::<Vec<{rust_type(item)}>>()"
         elif isinstance(st, (DictT, SetT)):
             d = self.expr(src)
             if any(kw.arg == "key" for kw in node.keywords) and not (isinstance(st, DictT) and injective_key):

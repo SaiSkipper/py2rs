@@ -20,6 +20,7 @@ import concurrent.futures
 import operator
 import os
 import random
+import shutil
 import struct
 import sys
 import tempfile
@@ -270,7 +271,10 @@ def main() -> int:
         path.write_text(src, encoding="utf-8")
         o = difftest.check_source(path.name, src, "", path, tc, work)
         if args.clean and o.ok and o.clean:
-            return difftest.Outcome(o.name, False, "not plain Rust as a whole: " + o.clean)
+            o = difftest.Outcome(o.name, False, "not plain Rust as a whole: " + o.clean)
+        if o.ok:  # keep only what failed: each build is several MB
+            shutil.rmtree(work / path.stem, ignore_errors=True)
+            path.unlink()
         return o
 
     seeds = range(args.start, args.start + args.seeds)
@@ -279,6 +283,8 @@ def main() -> int:
     failed = [o for o in outcomes if not o.ok]
     for o in failed:
         print(f"--- {o.name} (kept in {work})\n{o.detail}\n")
+    if not failed:
+        shutil.rmtree(work, ignore_errors=True)
     total = args.seeds * args.lines - sum(dropped)
     print(f"{len(outcomes) - len(failed)} of {len(outcomes)} random programs match "
           f"({total} random statements{', as plain Rust' if args.clean else ''})")

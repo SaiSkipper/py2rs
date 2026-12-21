@@ -521,6 +521,7 @@ button, select, summary { font: inherit; color: inherit; }
 .verdict[data-state="different"] .seal { --c: var(--oxide); --w: var(--oxide-wash); transform: rotate(4deg); }
 .verdict[data-state="stopped"] .seal { --c: var(--ochre); --w: var(--ochre-wash); transform: rotate(-3deg); }
 .verdict[data-state="norust"] .seal { --c: var(--oxide); }
+.verdict[data-state="unfinished"] .seal { --c: var(--slate); border: 3px dashed var(--slate); }
 @keyframes stamp {
   from { transform: scale(1.35) rotate(0deg); opacity: 0; }
 }

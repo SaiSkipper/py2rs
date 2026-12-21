@@ -8,15 +8,14 @@ with an `Unsupported` error that names the line and the construct.
 from __future__ import annotations
 
 import ast
-import keyword
 from collections import Counter
 from dataclasses import dataclass, field
 
 from . import clean_helpers, runtime
 from .errors import Unsupported
-from .scan import COMPREHENSIONS, annotated_only, bindings, contains, name_nodes, target_names, walk_scope
+from .scan import annotated_only, bindings, contains, name_nodes, target_names, walk_scope
 from .pytypes import (BOOL, FLOAT, INT, NONE, STR, ClassT, DictT, IterT, ListT, Scalar, SetT,
-                    TupleT, Type, has_float, hashable, orderable)
+                    TupleT, Type, hashable, orderable)
 
 RUST_KEYWORDS = {
     "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for",
@@ -412,7 +411,8 @@ class Translator:
                 if a.name in MATH_FUNCS or a.name in MATH_CONSTS:
                     self.from_math[local] = a.name
                 else:
-                    self.fail(stmt, f"math.{a.name} is not supported (only {', '.join(sorted(MATH_FUNCS | set(MATH_CONSTS)))}): "
+                    known = ", ".join(sorted(MATH_FUNCS | set(MATH_CONSTS)))
+                    self.fail(stmt, f"math.{a.name} is not supported (only {known}): "
                                     "other math functions can differ in the last bit between C libraries")
             elif mod == "dataclasses" and a.name == "dataclass":
                 self.dataclass_names.add(local)
@@ -589,7 +589,8 @@ class Translator:
     def check_class_cycles(self) -> None:
         def visit(name: str, stack: tuple) -> None:
             if name in stack:
-                self.fail(self.classes[name].node, "classes whose attributes contain each other directly are not supported")
+                self.fail(self.classes[name].node,
+                          "classes whose attributes contain each other directly are not supported")
             for t in self.classes[name].fields.values():
                 if isinstance(t, ClassT):
                     visit(t.name, stack + (name,))
@@ -695,7 +696,7 @@ class Translator:
         self.uses_classes = True
         r = info.rust
         fields = [f"    {self.field_ident(f)}: {t.rust()}," for f, t in info.fields.items()]
-        out = [f"#[derive(Clone)]", f"pub struct {r}(Rc<RefCell<{r}Fields>>);", "",
+        out = ["#[derive(Clone)]", f"pub struct {r}(Rc<RefCell<{r}Fields>>);", "",
                f"pub struct {r}Fields {{", *fields, "}", "", f"impl {r} {{"]
         blank = ", ".join(f"{self.field_ident(f)}: {self.placeholder(t)}" for f, t in info.fields.items())
         out.append(f"    fn blank() -> {r} {{")
@@ -1650,7 +1651,8 @@ class Translator:
             self.fail(node, "the empty tuple is not supported")
         if len(node.elts) > 8:
             self.fail(node, "tuples must have 1 to 8 items")
-        expects = expect.items if isinstance(expect, TupleT) and len(expect.items) == len(node.elts) else [None] * len(node.elts)
+        same_size = isinstance(expect, TupleT) and len(expect.items) == len(node.elts)
+        expects = expect.items if same_size else [None] * len(node.elts)
         items = [self.expr(e, expect=x) for e, x in zip(node.elts, expects)]
         for e, ex in zip(node.elts, items):
             if isinstance(e, ast.Starred):
@@ -1838,7 +1840,8 @@ class Translator:
 
     def check_printable(self, t: Type, node, repr_: bool = False) -> None:
         if isinstance(t, SetT):
-            self.fail(getattr(node, "node", None), "printing a set shows CPython's internal order; print sorted(...) instead")
+            self.fail(getattr(node, "node", None),
+                      "printing a set shows CPython's internal order; print sorted(...) instead")
         if isinstance(t, IterT):
             self.fail(None, "printing an iterator shows a memory address in Python; make a list first")
         if t == NONE:
@@ -1995,7 +1998,8 @@ class Translator:
         if isinstance(lt, ListT) and lt == rt and isinstance(op, ast.Add):
             self.need("list")
             return Ex(f"{left.paren}.concat({right.ref})", lt)
-        if isinstance(op, ast.Mult) and ((isinstance(lt, ListT) and rt == INT) or (isinstance(rt, ListT) and lt == INT)):
+        list_times_int = (isinstance(lt, ListT) and rt == INT) or (isinstance(rt, ListT) and lt == INT)
+        if isinstance(op, ast.Mult) and list_times_int:
             self.need("list")
             if isinstance(lt, ListT):
                 return Ex(f"{left.paren}.repeat({right.code})", lt)
@@ -2084,12 +2088,9 @@ class Translator:
             exs.append(self.expr(operands[1], expect=expect))
             return Ex(self.compare(node.ops[0], exs[0], exs[1], node), BOOL, atom=False)
         # a < b < c: each operand evaluated once, stop at the first false.
-        tmps = []
-        parts = []
         first = self.tmp("c")
         lets = [f"let {first} = {exs[0].own};"]
         prev = Ex(first, exs[0].type, place=True)
-        code_tail = None
         chain = []
         for op, right_node in zip(node.ops, node.comparators):
             r = self.expr(right_node)
@@ -2122,7 +2123,6 @@ class Translator:
         if at == bt and at in (INT, FLOAT, BOOL, STR):
             return f"{a.paren} {sym} {b.paren}"
         if {at, bt} == {INT, FLOAT}:
-            fn = "cmp_int_float"
             if at == INT:
                 o = f"py::cmp_int_float({a.code}, {b.code})"
             else:
@@ -3081,7 +3081,6 @@ class Translator:
         saved_lines, saved_indent = self.lines, self.indent
         saved_direct = set(self.scope.direct_loop_vars)
         self.lines, self.indent = [], 1
-        result = self.tmp("found")
         loops = 0
         for i, gen in enumerate(node.generators):
             self.check_target(gen.target)
@@ -3105,10 +3104,10 @@ class Translator:
         e = self.truth(self.expr(node.elt))
         if name == "any":
             self.emit(f"if {e} {{")
-            self.emit(f"    break 'scan true;")
+            self.emit("    break 'scan true;")
         else:
             self.emit(f"if !{self.wrap(e)} {{")
-            self.emit(f"    break 'scan false;")
+            self.emit("    break 'scan false;")
         self.emit("}")
         for _ in range(loops):
             self.indent -= 1

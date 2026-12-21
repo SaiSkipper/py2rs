@@ -72,14 +72,15 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(rust)
 
     if args.run:
+        sys.stdout.flush()
         try:
-            result = toolchain.compile_and_run(rust, checks=plain)
+            return toolchain.compile_and_run_attached(rust, checks=plain)
         except toolchain.NoRust as e:
             print(f"py2rs: {e}", file=sys.stderr)
             return 2
-        sys.stdout.write(result.stdout)
-        sys.stderr.write(result.stderr)
-        return result.code
+        except RuntimeError as e:
+            print(f"py2rs: {e}", file=sys.stderr)
+            return 2
     return 0
 
 

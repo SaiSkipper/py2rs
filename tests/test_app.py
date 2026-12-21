@@ -136,6 +136,49 @@ class AppServer(unittest.TestCase):
                                             "note: run with `RUST_BACKTRACE=1` environment variable to "
                                             "display a backtrace\n"), "ZeroDivisionError: division by zero")
 
+    def test_bad_length_is_refused(self) -> None:
+        for length in ("-5", "lots", "3000000"):
+            conn = http.client.HTTPConnection("127.0.0.1", self.app.port, timeout=10)
+            conn.putrequest("POST", "/api/ping", skip_host=True)
+            conn.putheader("Host", f"127.0.0.1:{self.app.port}")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", length)
+            conn.endheaders()
+            status = conn.getresponse().status
+            conn.close()
+            self.assertIn(status, (400, 413), length)
+
+    def test_runs_are_limited(self) -> None:
+        """A program that never ends, or prints without end, is stopped and
+        what it printed is kept; Python's run is limited the same way."""
+        from py2rs import toolchain
+
+        flood = [sys.executable, "-c", "while True: print('x' * 99)"]
+        r = toolchain.run_capped(flood, b"", timeout=30, limit=100_000)
+        self.assertTrue(r.cut)
+        self.assertIsNone(r.code)
+        self.assertTrue(90_000 < len(r.stdout) <= 100_000)  # "\r\n" is read as "\n" on Windows
+        r = toolchain.run_capped([sys.executable, "-c", "while True: pass"], b"", timeout=1)
+        self.assertTrue(r.timed_out)
+        self.assertIsNone(r.code)
+        # Input the program never reads does not block it.
+        r = toolchain.run_capped([sys.executable, "-c", "print(2)"], b"x" * 3_000_000, timeout=30)
+        self.assertEqual((r.stdout, r.code), ("2\n", 0))
+        r = toolchain.run_capped([sys.executable, "-X", "utf8", "-c", "import sys; print(sys.stdin.read().upper())"],
+                                 "h\u00e9 \u0645\n".encode(), timeout=30)
+        self.assertEqual(r.stdout, "H\u00c9 \u0645\n\n")
+
+    def test_unfinished_run_is_not_compared(self) -> None:
+        source = "print(1)\nwhile True:\n    pass\n"
+        old = server.RUN_TIMEOUT
+        server.RUN_TIMEOUT = 1.0
+        try:
+            out = server.run_python(source, "")
+        finally:
+            server.RUN_TIMEOUT = old
+        self.assertTrue(out["unfinished"])
+        self.assertEqual(out["stderr"], "stopped after 1 seconds")
+
     def test_examples(self) -> None:
         status, body = self.request("POST", "/api/examples", {})
         names = [e["name"] for e in json.loads(body)["examples"]]

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -134,7 +135,29 @@ def run_all(cases: list[Path], jobs: int, keep: Path | None = None) -> list[Outc
     holder = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="py2rs-diff-"))
     holder.mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        return list(pool.map(lambda p: check_case(p, tc, holder), cases))
+        outcomes = list(pool.map(lambda p: check_case(p, tc, holder), cases))
+    if not keep:
+        if all(o.ok for o in outcomes):
+            shutil.rmtree(holder, ignore_errors=True)
+        else:
+            print(f"build files kept in {holder}")
+    return outcomes
+
+
+def check_cli_run() -> str:
+    """`python -m py2rs prog.py --run` runs the program on the command's own
+    input and output, and returns its exit code. Empty when it does."""
+    src = ROOT / "src"
+    with tempfile.TemporaryDirectory() as d:
+        prog = Path(d) / "greet.py"
+        prog.write_text('name = input()\nprint("hi", name.upper(), -7 // 2)\nprint([1][len(name) - 3] + len(name))\n',
+                        encoding="utf-8")
+        for code, stdin, want in ((0, "ana\n", "hi ANA -4\n4\n"), (1, "x\n", "hi X -4\n")):
+            r = subprocess.run([sys.executable, "-m", "py2rs", str(prog), "--run"], input=stdin, capture_output=True,
+                               text=True, encoding="utf-8", env=dict(os.environ, PYTHONPATH=str(src)), timeout=300)
+            if r.stdout != want or (r.returncode == 0) != (code == 0):
+                return f"--run with input {stdin!r}: exit {r.returncode}, printed {r.stdout!r}\n{r.stderr[-800:]}"
+    return ""
 
 
 def main() -> int:
@@ -160,7 +183,10 @@ def main() -> int:
             print(f"runtime  {o.name}: {o.clean}")
     print(f"\n{len(outcomes) - len(failed)} of {len(outcomes)} programs give identical results in Python and Rust")
     print(f"{len(clean)} of {len(outcomes)} are plain Rust; the others use the exact runtime")
-    return 1 if failed else 0
+    cli = "" if args.k else check_cli_run()
+    if cli:
+        print(f"\nFAIL python -m py2rs --run\n{cli}")
+    return 1 if failed or cli else 0
 
 
 if __name__ == "__main__":

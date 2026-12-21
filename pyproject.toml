@@ -12,7 +12,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["ruff>=0.6"]
+dev = ["ruff>=0.17"]
 
 [project.scripts]
 py2rs = "py2rs.__main__:main"
@@ -23,3 +23,9 @@ packages = ["src/py2rs"]
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+# The test programs and examples are Python to translate, written to exercise
+# the corners where Python and Rust differ, not code to lint.
+extend-exclude = ["tests/cases", "src/py2rs/examples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]

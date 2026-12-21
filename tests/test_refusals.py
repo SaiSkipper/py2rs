@@ -35,7 +35,8 @@ REFUSED: dict[str, tuple[str, int, str]] = {
     "async": ("async def f() -> None:\n    pass\n", 1, "async"),
     "type change": ("x = 1\nx = 'a'\n", 2, "should be int but is str"),
     "int over 64 bits": ("x = 100000000000000000000000\n", 1, "does not fit in 64 bits"),
-    "nested function": ("def f() -> int:\n    def g() -> int:\n        return 1\n    return g()\n", 2, "nested functions"),
+    "nested function": ("def f() -> int:\n    def g() -> int:\n        return 1\n    return g()\n", 2,
+                        "nested functions"),
     "match": ("match 1:\n    case 1:\n        pass\n", 1, "`match`"),
     "int into float list": ("a: list[float] = [1.0]\na.append(2)\n", 2, "float"),
 }

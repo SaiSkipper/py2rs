@@ -35,6 +35,8 @@ Python and compiles and runs the Rust, then stamps the result:
 - **Stopped**: the Rust program stopped where 64-bit numbers are not enough, after printing
   everything Python printed up to that point.
 - **Different**: a py2rs bug. The first differing line is marked.
+- **Unfinished**: a program ran for 15 seconds or printed 4 MB, and was stopped, so there is
+  nothing whole to compare.
 
 A refused line is marked in the editor, with the reason next to it. The helpers of plain Rust,
 or the runtime of the exact translation, are folded away under your own code. When a program
@@ -178,9 +180,11 @@ Every claim above is checked by running both languages and comparing:
   checks that translation too; that found right shifts past 63 bits and `repr()` of emoji.
 - [`tests/test_refusals.py`](tests/test_refusals.py) checks that each unsupported construct is
   refused at its line with its reason, and the command's exit codes.
-  [`tests/test_app.py`](tests/test_app.py) checks that the app's server answers only its own window.
+  [`tests/test_app.py`](tests/test_app.py) checks that the app's server answers only its own
+  window, refuses malformed requests, and stops runs that never end or print without end.
 
-CI runs all three on every push, with Python 3.12 to 3.14 and stable Rust.
+CI runs all three on every push, with Python 3.12 to 3.14 and stable Rust, and lints with
+[ruff](https://docs.astral.sh/ruff/).
 
 ## Install and run
 
@@ -207,7 +211,8 @@ particular `rustc`.
 | `python -m py2rs --install-shortcut` | adds the app to the Windows Start Menu |
 
 Exit codes: 0 translated, 1 refused, 2 a Python syntax error or a usage error. With `--run`,
-the program's own exit code.
+the program's own exit code (it reads and prints on your terminal), or 2 when there is no
+`rustc` or it fails.
 
 Tests:
 
@@ -219,7 +224,8 @@ python tests/fuzz.py --clean --seeds 20  # the same, as plain Rust
 ```
 
 The app listens on 127.0.0.1 only and answers only its own window (a per-launch token and a
-Host check), because it runs the code you type. It closes when its window closes.
+Host check), because it runs the code you type. Each run gets a fresh temporary folder, 15
+seconds and 4 MB of output. It closes when its window closes.
 
 ## License
 

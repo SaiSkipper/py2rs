@@ -392,7 +392,7 @@ function stopText(message) {
 }
 
 const seconds = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
-const exitText = (code) => (code === null ? "timed out" : `exit code ${code}`);
+const exitText = (out) => (out.unfinished ? "stopped" : `exit code ${out.code}`);
 
 async function run() {
   if (state.running || !state.rust) return;
@@ -415,7 +415,7 @@ async function run() {
   if (res.error) { showRefusal(res.error, el.source.value); setVerdict("idle", "Run", "to compare both outputs"); return; }
 
   const py = res.python, rs = res.rust;
-  el.pyRunMeta.textContent = `${exitText(py.code)}, ran in ${seconds(py.ms)}`;
+  el.pyRunMeta.textContent = `${exitText(py)}, ran in ${seconds(py.ms)}`;
   if (rs.error) {
     renderOutput(el.pyOut, py, -1);
     renderOutput(el.rsOut, { stdout: "", stderr: rs.error }, -1);
@@ -423,7 +423,7 @@ async function run() {
     setVerdict("norust", "No Rust", "rustc was not found, so only Python ran");
     return;
   }
-  el.rsRunMeta.textContent = `${exitText(rs.code)}, compiled in ${seconds(rs.compile_ms)}, ran in ${seconds(rs.ms)}`;
+  el.rsRunMeta.textContent = `${exitText(rs)}, compiled in ${seconds(rs.compile_ms)}, ran in ${seconds(rs.ms)}`;
   const mark = res.verdict === "different" ? firstDifference(py.stdout, rs.stdout) : -1;
   renderOutput(el.pyOut, py, mark);
   const stopped = res.verdict === "stopped";
@@ -433,6 +433,10 @@ async function run() {
     setVerdict("same", "Same", bothFailed ? "output, and both stopped with an error" : "output, error and exit code");
   }
   else if (res.verdict === "stopped") setVerdict("stopped", "Stopped", "Rust stopped where it could not give Python's answer");
+  else if (res.verdict === "unfinished") {
+    const who = py.unfinished && rs.unfinished ? "Neither program finished" : `${py.unfinished ? "Python" : "Rust"} did not finish`;
+    setVerdict("unfinished", "Unfinished", `${who}, so there is nothing whole to compare`);
+  }
   else setVerdict("different", "Different", "a py2rs bug: the first difference is marked");
 }
 
