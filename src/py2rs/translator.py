@@ -12,7 +12,7 @@ import keyword
 from collections import Counter
 from dataclasses import dataclass, field
 
-from . import runtime
+from . import clean_helpers, runtime
 from .errors import Unsupported
 from .scan import COMPREHENSIONS, annotated_only, bindings, contains, name_nodes, target_names, walk_scope
 from .pytypes import (BOOL, FLOAT, INT, NONE, STR, ClassT, DictT, IterT, ListT, Scalar, SetT,
@@ -33,6 +33,10 @@ RESERVED = {
     "u8", "u32", "u64", "usize", "i32", "Repr", "PyEq", "PyOrd", "Truth", "Copy", "Clone",
     "Iterator", "IntoIterator", "Drop", "Fn", "FnMut", "FnOnce", "Default", "Send", "Sync",
 }
+
+# Type names the plain-Rust output defines or imports at the top level, which
+# a class must not take.
+TOP_TYPES = set(clean_helpers.HELPERS) | {"Depth", "DEPTH", "HashMap", "HashSet", "Cell", "fmt", "io", "Write"}
 
 EXCEPTIONS = {
     "Exception", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError",
@@ -187,6 +191,17 @@ class Translator:
                 self.used_idents.add(name)
                 return name
 
+    def class_ident(self, name: str) -> str:
+        rust = self.ident(name)
+        if rust in TOP_TYPES:
+            self.used_idents.discard(rust)
+            rust += "_"
+            while rust in self.used_idents or rust in self.program_names:
+                rust += "_"
+            self.rust_names[name] = rust
+            self.used_idents.add(rust)
+        return rust
+
     def ident(self, name: str) -> str:
         """A Rust identifier for a Python name."""
         if name in self.rust_names:
@@ -332,9 +347,11 @@ class Translator:
                 executable.append(stmt)
 
         # Class and function signatures first, so code can use them in any order.
+        self.program_names = {n.id for s in body for n in ast.walk(s) if isinstance(n, ast.Name)} | \
+            {d.name for s in body for d in ast.walk(s) if isinstance(d, (ast.ClassDef, ast.FunctionDef))}
         for stmt in body:
             if isinstance(stmt, ast.ClassDef):
-                self.classes[stmt.name] = ClassInfo(stmt.name, self.ident(stmt.name), stmt, False)
+                self.classes[stmt.name] = ClassInfo(stmt.name, self.class_ident(stmt.name), stmt, False)
         for stmt in body:
             if isinstance(stmt, ast.ClassDef):
                 self.scan_class(stmt)

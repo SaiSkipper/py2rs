@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -21,9 +22,9 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import __version__, toolchain
+from .. import __version__, clean_helpers, toolchain
 from ..errors import Unsupported
-from ..clean import translate_clean
+from ..clean import HELPERS_MARK, translate_clean
 
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
@@ -73,7 +74,51 @@ def do_translate(source: str) -> dict:
         return {"error": {"kind": "unsupported", "line": e.line, "column": e.column(source),
                           "message": e.message, "text": e.render(source, "program.py")}}
     why = None if tr.clean else {"line": tr.line, "reason": tr.reason}
-    return {"rust": tr.rust, "plain": tr.clean, "why": why, "origins": tr.origins}
+    notes = {}
+    if tr.clean:
+        mine, _, helpers = tr.rust.partition(HELPERS_MARK)
+        for name in clean_helpers.HELPERS:
+            defined = re.search(rf"^(fn|trait|struct) {name}\b", helpers, re.M)
+            if defined and re.search(rf"(?<!\w)(?<![^.]\.){name}\(", mine):
+                notes[name] = clean_helpers.note(name)
+    return {"rust": tr.rust, "plain": tr.clean, "why": why, "origins": tr.origins, "notes": notes}
+
+
+# What the app remembers between launches: the theme and the code last on screen.
+SETTING_KEYS = {"theme": ("", "light", "dark"), "source": None, "example": None, "file": None}
+SOURCE_LIMIT = 500_000
+
+
+def settings_path() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "py2rs" / "settings.json"
+
+
+def read_settings(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if k in SETTING_KEYS and isinstance(v, str)} if isinstance(data, dict) else {}
+
+
+def write_settings(path: Path, update: dict) -> dict:
+    data = read_settings(path)
+    for key, value in update.items():
+        allowed = SETTING_KEYS.get(key, ())
+        if key not in SETTING_KEYS or not isinstance(value, str) or len(value) > SOURCE_LIMIT:
+            continue
+        if allowed is not None and value not in allowed:
+            continue
+        data[key] = value
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass  # remembering is a convenience; the app works without it
+    return data
 
 
 def run_python(source: str, stdin: str) -> dict:
@@ -182,7 +227,8 @@ def plain_verdict(py: dict, rs: dict) -> str:
 
 
 class App:
-    def __init__(self) -> None:
+    def __init__(self, settings: Path | None = None) -> None:
+        self.settings = settings or settings_path()
         self.token = secrets.token_urlsafe(24)
         self.last_seen = time.monotonic()
         self.seen_page = False
@@ -223,7 +269,9 @@ def make_handler(app: App):
             path = self.path.split("?", 1)[0]
             if path == "/":
                 html = (STATIC / "index.html").read_text(encoding="utf-8")
+                theme = read_settings(app.settings).get("theme", "")
                 html = html.replace("{{TOKEN}}", app.token).replace("{{VERSION}}", __version__)
+                html = html.replace("{{THEME}}", theme)
                 return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
             name = path.lstrip("/")
             file = (STATIC / name).resolve()
@@ -258,6 +306,11 @@ def make_handler(app: App):
                 return self._json(toolchain_status())
             if self.path == "/api/examples":
                 return self._json({"examples": examples()})
+            if self.path == "/api/settings":
+                update = body.get("set")
+                if isinstance(update, dict):
+                    return self._json(write_settings(app.settings, update))
+                return self._json(read_settings(app.settings))
             if self.path == "/api/translate":
                 return self._json(do_translate(source))
             if self.path == "/api/run":

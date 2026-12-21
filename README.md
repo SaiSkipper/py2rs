@@ -26,8 +26,8 @@ py2rs comes as a Windows app (it runs elsewhere in a browser window too) and as 
 
 ![py2rs app](docs/app.png)
 
-Write Python on the left, open a `.py` file, drop one on the editor, or pick one of the
-examples on the side; the Rust appears on the right as you type. **Run both** runs your
+Write Python on the left, open a `.py` file (or drop one on the editor), or pick a program
+from **Examples**; the Rust appears on the right as you type. **Run both** runs your
 Python and compiles and runs the Rust, then stamps the result:
 
 - **Same**: identical output, and an error in both or in neither (with the exact runtime, the
@@ -41,7 +41,13 @@ or the runtime of the exact translation, are folded away under your own code. Wh
 cannot be plain Rust, a note above the code says which line and why.
 
 In plain Rust, the Python line under the cursor and the Rust lines it became are marked
-together; point at a Rust line to see the Python line it came from.
+together; point at a Rust line to see the Python line it came from. Calls to the helpers are
+underlined: point at one to read why Python and Rust differ there, and click it to read the
+helper itself.
+
+The app opens with the code you left in it, in light or dark (it follows Windows until you
+choose). Keys: Ctrl+Enter runs both, Ctrl+O opens a file, Ctrl+S saves the Rust, and
+Ctrl+Shift+C copies it.
 
 ## Examples
 
@@ -158,10 +164,10 @@ wrapped-around number.
 
 Every claim above is checked by running both languages and comparing:
 
-- [`tests/difftest.py`](tests/difftest.py) runs 47 programs ([`tests/cases`](tests/cases) and the
+- [`tests/difftest.py`](tests/difftest.py) runs 51 programs ([`tests/cases`](tests/cases) and the
   examples) under CPython and as compiled Rust, and requires identical standard output, exit
   code and last error line. Programs that must stop (`# expect: stop`) must print a prefix of
-  Python's output and exit with 3. Every program that has a plain Rust form (31 of the 47) is
+  Python's output and exit with 3. Every program that has a plain Rust form (35 of the 51) is
   also compiled that way, and must print exactly what Python prints and fail where Python
   fails.
 - [`tests/fuzz.py`](tests/fuzz.py) generates random programs, 300 statements each, around the

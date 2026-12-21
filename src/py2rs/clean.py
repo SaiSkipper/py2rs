@@ -31,6 +31,8 @@ LIST_MUTATORS = {"append", "extend", "insert", "pop", "remove", "sort", "reverse
 DICT_MUTATORS = {"pop", "clear", "update", "setdefault", "popitem"}
 SET_MUTATORS = {"add", "discard", "remove", "clear", "update", "pop"}
 
+HELPERS_MARK = "\n// Helpers: the places where Python and Rust behave differently.\n"
+
 HEADER = [
     "// Translated from Python by py2rs.",
     "// Build with overflow checks, so that an i64 overflow stops the program",
@@ -366,6 +368,11 @@ class Clean:
         self.eq_classes: set[str] = set()
         self.tmp_n = 0
         self.at: int | None = None  # the Python line being translated
+        self.fn_names: dict[str, str] = {}
+        # every name the program uses, so a renamed function cannot take one of them
+        self.program_names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | \
+            {a.arg for a in ast.walk(tree) if isinstance(a, ast.arg)} | \
+            {d.name for d in ast.walk(tree) if isinstance(d, (ast.FunctionDef, ast.ClassDef))}
 
     def fail(self, node, why: str):
         raise NotClean(node, why)
@@ -452,7 +459,7 @@ class Clean:
             out += "\n".join(uses) + "\n\n"
         out += "\n\n".join(i.rstrip() for i in items if i.strip())
         if helper_code:
-            out += "\n\n// Helpers: the places where Python and Rust behave differently.\n\n"
+            out += "\n" + HELPERS_MARK + "\n"
             out += "\n\n".join(helper_code)
         return out.rstrip() + "\n"
 
@@ -733,11 +740,7 @@ class Clean:
         if key == ("main",):
             head = "fn main() {"
         else:
-            name = self.b.ident(sig.name) if cls is None else self.b.member_ident(sig.name)
-            if self.recursive and name == "main" and cls is None:
-                name = "main_"
-            if cls is None and name == "main":
-                self.fail(sig.node, "a function called `main` would clash with Rust's main")
+            name = self.fn_ident(sig.name) if cls is None else self.b.member_ident(sig.name)
             ret = "" if sig.ret == NONE else f" -> {rust_type(sig.ret)}"
             head = tag(f"fn {name}({', '.join(params)}){ret} {{", sig.node.lineno)
         return "\n".join([head] + lines + ["}"])
@@ -895,12 +898,29 @@ class Clean:
                 return t
         self.fail(None, f"py2rs could not work out the type of `{name}`")
 
+    def fn_ident(self, name: str) -> str:
+        """The Rust name of a top-level function: its own name, unless Rust's
+        main or a helper already has it."""
+        if name not in self.fn_names:
+            rust = self.b.ident(name)
+            if rust == "main" or rust in clean_helpers.HELPERS or rust in ("Depth", "DEPTH"):
+                rust += "_"
+                taken = self.program_names | set(self.fn_names.values())
+                while rust in taken or rust in clean_helpers.HELPERS:
+                    rust += "_"
+            self.fn_names[name] = rust
+        return self.fn_names[name]
+
     def local_ident(self, name: str) -> str:
         rust = self.b.ident(name)
         if name in self.b.functions or name in self.b.classes or name in self.b.consts:
             rust = name + "_"
         if rust in clean_helpers.HELPERS or rust in ("main", "Depth", "DEPTH"):
             rust = rust + "_"
+        if rust != self.b.ident(name):
+            # a renamed local must not take a name the program already uses
+            while rust in self.program_names or rust in self.fn_names.values() or rust in clean_helpers.HELPERS:
+                rust += "_"
         return rust
 
     def stmt(self, s: ast.stmt) -> None:
@@ -2434,7 +2454,7 @@ class Clean:
     def call_function(self, node: ast.Call, key: tuple) -> C:
         sig = self.all_fns[key][0]
         args = self.call_args(node, sig, key)
-        name = self.b.ident(sig.name)
+        name = self.fn_ident(sig.name)
         return C(f"{name}({', '.join(args)})", sig.ret, pure=False)
 
     def construct(self, node: ast.Call, info: ClassInfo) -> C:

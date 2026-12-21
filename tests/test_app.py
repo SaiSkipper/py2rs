@@ -8,6 +8,7 @@ from __future__ import annotations
 import http.client
 import json
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -23,7 +24,8 @@ from py2rs.app import server  # noqa: E402
 class AppServer(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = server.App()
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.app = server.App(Path(cls.tmp.name) / "py2rs" / "settings.json")
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cls.app))
         cls.app.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
@@ -32,6 +34,7 @@ class AppServer(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        cls.tmp.cleanup()
 
     def request(self, method: str, path: str, body: dict | None = None, token: str | None = "own",
                 host: str | None = None) -> tuple[int, bytes]:
@@ -97,6 +100,28 @@ class AppServer(unittest.TestCase):
         self.assertEqual(found["for i in 0..3_i64 {"], 4)
         self.assertEqual(found['println!("{}", square(i));'], 5)
         self.assertEqual(res["origins"][0], 0)  # the header comment
+
+    def test_helper_notes(self) -> None:
+        # Plain Rust says why each helper it calls exists; a user function with a helper's name is not one.
+        source = "def fixed(x: int) -> int:\n    return x\n\nprint(fixed(1), -7 // 2, 1 / 3)\n"
+        res = json.loads(self.request("POST", "/api/translate", {"source": source})[1])
+        self.assertTrue(res["plain"])
+        self.assertEqual(sorted(res["notes"]), ["div_ints", "fmt_float"])
+        self.assertIn("rounded once", res["notes"]["div_ints"])
+        self.assertIn("fn fixed_(x: i64)", res["rust"])
+
+    def test_settings_are_remembered(self) -> None:
+        self.assertEqual(json.loads(self.request("POST", "/api/settings", {})[1]), {})
+        saved = json.loads(self.request("POST", "/api/settings", {"set": {
+            "theme": "dark", "source": "print(1)\n", "example": "", "file": "a.py",
+            "theme_extra": "x", "token": "nope"}})[1])
+        self.assertEqual(saved, {"theme": "dark", "source": "print(1)\n", "example": "", "file": "a.py"})
+        # an unknown theme is ignored, and the page starts in the saved one
+        self.request("POST", "/api/settings", {"set": {"theme": "purple"}})
+        self.assertEqual(json.loads(self.request("POST", "/api/settings", {})[1])["theme"], "dark")
+        self.assertIn(b'data-theme="dark"', self.request("GET", "/")[1])
+        self.request("POST", "/api/settings", {"set": {"theme": ""}})
+        self.assertIn(b'data-theme=""', self.request("GET", "/")[1])
 
     def test_plain_verdict(self) -> None:
         ok = {"stdout": "1\n", "stderr": "", "code": 0}

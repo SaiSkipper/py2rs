@@ -603,6 +603,20 @@ fn parse_float(s: &str) -> f64 {
 """, deps=("number_text",))
 
 
+def note(name: str) -> str:
+    """The doc comment above a helper's definition: why it exists."""
+    lines = HELPERS[name][0].splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith((f"fn {name}(", f"fn {name}<", f"trait {name} ", f"struct {name} ")):
+            doc = []
+            for above in reversed(lines[:i]):
+                if not above.startswith("///"):
+                    break
+                doc.append(above[3:].strip())
+            return " ".join(reversed(doc))
+    return ""
+
+
 def resolve(names: set[str]) -> tuple[list[str], set[str]]:
     """The helpers' code in a fixed order, with everything they call, and the
     std items they need."""

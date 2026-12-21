@@ -1,44 +1,67 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{THEME}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="py2rs-token" content="{{TOKEN}}">
+<meta name="theme-color" content="#dbe1e4">
 <title>py2rs</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 </head>
 <body>
+<svg class="sprites" aria-hidden="true" focusable="false">
+  <symbol id="i-book" viewBox="0 0 20 20"><path d="M3 4.5C3 3.7 3.7 3 4.5 3H9v13H4.5c-.8 0-1.5.5-1.5 1V4.5ZM17 4.5c0-.8-.7-1.5-1.5-1.5H11v13h4.5c.8 0 1.5.5 1.5 1V4.5Z"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 20 20"><path d="m5.5 8 4.5 4.5L14.5 8"/></symbol>
+  <symbol id="i-open" viewBox="0 0 20 20"><path d="M2.5 15.5v-10c0-.6.4-1 1-1h4l1.5 2h6.5c.6 0 1 .4 1 1v1.5M2.5 15.5h12.2c.4 0 .8-.3.9-.7l1.8-5.3c.2-.6-.3-1.3-.9-1.3H6.3c-.4 0-.8.3-.9.7L2.5 15.5Z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M13 7V4.5c0-.8-.7-1.5-1.5-1.5h-7C3.7 3 3 3.7 3 4.5v7c0 .8.7 1.5 1.5 1.5H7"/></symbol>
+  <symbol id="i-save" viewBox="0 0 20 20"><path d="M10 3v9.5M6 9l4 4 4-4M3.5 14.5V16c0 .6.4 1 1 1h11c.6 0 1-.4 1-1v-1.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 20 20"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5 7 7 0 1 0 16.5 12.2Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></symbol>
+</svg>
+
 <header class="bar">
   <div class="brand">
     <img src="icon.svg" alt="" width="26" height="26">
     <span class="wordmark">py2rs</span>
     <span class="version">{{VERSION}}</span>
   </div>
+  <div class="files">
+    <div class="picker">
+      <button type="button" id="examples-button" class="btn" aria-haspopup="menu" aria-expanded="false"
+              aria-controls="examples-menu">
+        <svg class="ic"><use href="#i-book"/></svg>
+        <span class="btn-label">Examples</span>
+        <span class="current" id="example-name"></span>
+        <svg class="ic chevron"><use href="#i-chevron"/></svg>
+      </button>
+      <div class="menu" id="examples-menu" role="menu" aria-label="Examples" hidden></div>
+    </div>
+    <button type="button" id="open" class="btn" title="Open a Python file (Ctrl+O), or drop one on the editor">
+      <svg class="ic"><use href="#i-open"/></svg>
+      <span class="btn-label">Open .py</span>
+    </button>
+    <input type="file" id="open-file" accept=".py,.pyw,text/x-python,text/plain" hidden>
+  </div>
   <div class="actions">
     <span id="toolchain" class="toolchain" aria-live="polite"></span>
+    <button type="button" id="theme" class="btn quiet" aria-pressed="false">
+      <svg class="ic"><use href="#i-moon"/></svg>
+      <span class="btn-label">Dark</span>
+    </button>
     <button id="run" class="run" type="button" title="Run the Python program and the Rust translation (Ctrl+Enter)">
       Run both <kbd>Ctrl Enter</kbd>
     </button>
   </div>
 </header>
 
-<nav class="shelf" aria-labelledby="shelf-title">
-  <h2 id="shelf-title">Examples</h2>
-  <ul id="examples"></ul>
-  <p class="own" id="own-code" hidden>Your own code</p>
-</nav>
-
 <main class="desk">
   <section class="pane python" aria-labelledby="py-title">
     <div class="pane-head">
       <h2 id="py-title">Python</h2>
       <span id="py-meta" class="meta">Type-annotated Python. It translates as you type.</span>
-      <span class="tools">
-        <button type="button" id="open" class="ghost" title="Open a Python file (or drop one on the editor)">Open .py</button>
-        <input type="file" id="open-file" accept=".py,.pyw,text/x-python,text/plain" hidden>
-      </span>
     </div>
     <div class="editor" id="editor">
       <div class="gutter" id="py-gutter" aria-hidden="true"></div>
@@ -60,8 +83,12 @@
       <h2 id="rs-title">Rust</h2>
       <span id="rs-meta" class="meta"></span>
       <span class="tools">
-        <button type="button" id="copy" class="ghost">Copy</button>
-        <button type="button" id="save" class="ghost">Save .rs</button>
+        <button type="button" id="copy" class="btn small" title="Copy the Rust code (Ctrl+Shift+C)">
+          <svg class="ic"><use href="#i-copy"/></svg><span class="btn-label">Copy</span>
+        </button>
+        <button type="button" id="save" class="btn small" title="Save the Rust code as a .rs file (Ctrl+S)">
+          <svg class="ic"><use href="#i-save"/></svg><span class="btn-label">Save .rs</span>
+        </button>
       </span>
     </div>
     <div class="rust-body" id="rust-body">
@@ -81,6 +108,8 @@
         Change this line and the translation comes back as you type.</p>
     </div>
   </section>
+
+  <div class="tip" id="tip" role="tooltip" hidden><strong id="tip-name"></strong><span id="tip-text"></span></div>
 
   <section class="outputs" aria-label="Program output">
     <div class="out python-out">

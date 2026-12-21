@@ -9,7 +9,9 @@ const el = {
   source: $("source"), pyHi: $("py-highlight"), pyGutter: $("py-gutter"), pyMeta: $("py-meta"),
   rsCode: $("rs-code"), rsGutter: $("rs-gutter"), rsMeta: $("rs-meta"), rsBody: $("rust-body"),
   modeNote: $("mode-note"), refusal: $("refusal"), refusalMessage: $("refusal-message"), refusalWhere: $("refusal-where"),
-  examples: $("examples"), ownCode: $("own-code"), run: $("run"), toolchain: $("toolchain"),
+  examplesButton: $("examples-button"), examplesMenu: $("examples-menu"), exampleName: $("example-name"),
+  theme: $("theme"), tip: $("tip"), tipName: $("tip-name"), tipText: $("tip-text"),
+  run: $("run"), toolchain: $("toolchain"),
   stdin: $("stdin"), stdinBox: $("stdin-box"),
   pyOut: $("py-out"), rsOut: $("rs-out"), pyRunMeta: $("py-run-meta"), rsRunMeta: $("rs-run-meta"),
   verdict: $("verdict"), verdictWord: $("verdict-word"), verdictNote: $("verdict-note"),
@@ -21,7 +23,8 @@ const state = { rust: "", plain: false, refusedLine: 0, runtimeOpen: false, tran
                 origins: [],   // plain Rust only: the Python line each Rust line came from (0 for none)
                 mineLines: 0,  // Rust lines shown above the helpers
                 linked: 0,     // the Python line whose Rust lines are marked
-                file: "", fileName: "" };  // an opened .py file: its name without and with the extension
+                file: "", fileName: "",  // an opened .py file: its name without and with the extension
+                notes: {} };   // plain Rust: why each helper it calls exists
 
 async function api(path, body = {}) {
   const r = await fetch(path, {
@@ -55,7 +58,7 @@ const RS = {
   fnAfter: new Set(["fn", "struct", "impl", "trait", "mod"]),
 };
 
-function highlight(text, lang) {
+function highlight(text, lang, helpers = null) {
   let out = "", last = 0, prevWord = "";
   lang.re.lastIndex = 0;
   for (let m; (m = lang.re.exec(text));) {
@@ -73,6 +76,12 @@ function highlight(text, lang) {
       else if (lang.ty.has(t) || (lang === RS && /^[A-Z]/.test(t))) cls = "t-ty";
       else if (lang.bi.has(t)) cls = "t-bi";
       prevWord = t;
+    }
+    // a helper call: the name, then "(", and not a method (after ".") or a definition (after "fn")
+    if (helpers && m[4] && Object.hasOwn(helpers, t) && text[lang.re.lastIndex] === "(" &&
+        (text[m.index - 1] !== "." || text[m.index - 2] === ".") && !/\bfn\s+$/.test(text.slice(Math.max(0, m.index - 4), m.index))) {
+      out += `<span class="t-help" data-help="${esc(t)}">${esc(t)}</span>`;
+      continue;
     }
     out += cls ? `<span class="${cls}">${esc(t)}</span>` : esc(t);
   }
@@ -178,6 +187,7 @@ function showRefusal(err, source) {
   el.rsBody.hidden = true;
   el.refusal.hidden = false;
   el.copy.disabled = el.save.disabled = true;
+  hideTip();
   el.run.disabled = true;
   el.rsMeta.textContent = err.kind === "syntax" ? "the Python code does not parse yet" : `refused at line ${err.line}`;
   const message = err.kind === "syntax"
@@ -209,6 +219,7 @@ function showRust(res) {
   state.rust = res.rust;
   state.plain = res.plain;
   state.origins = res.plain ? res.origins || [] : [];
+  state.notes = res.plain ? res.notes || {} : {};
   state.refusedLine = 0;
   el.modeNote.hidden = res.plain;
   if (!res.plain) {
@@ -245,7 +256,7 @@ function paintRust() {
     el.rsMeta.textContent = `${mineLines} lines for your program, ${n} lines of runtime`;
   }
 
-  let html = highlight(mine, RS) + "\n";
+  let html = highlight(mine, RS, state.notes) + "\n";
   let gutter = numbers(1, mineLines);
   if (runtime) {
     const label = helpers
@@ -372,6 +383,14 @@ function renderOutput(target, out, markLine, stderrClass = "err") {
   }
 }
 
+// Rust's own words for an overflow, said in Python's terms.
+function stopText(message) {
+  const m = /^attempt to ([a-z ]+?) with overflow$/.exec(message.trim());
+  return m ? `Stopped here: a number outgrew Rust's 64-bit i64 (attempt to ${m[1]} with overflow). ` +
+             "Python's ints have no such limit."
+           : message;
+}
+
 const seconds = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
 const exitText = (code) => (code === null ? "timed out" : `exit code ${code}`);
 
@@ -407,7 +426,8 @@ async function run() {
   el.rsRunMeta.textContent = `${exitText(rs.code)}, compiled in ${seconds(rs.compile_ms)}, ran in ${seconds(rs.ms)}`;
   const mark = res.verdict === "different" ? firstDifference(py.stdout, rs.stdout) : -1;
   renderOutput(el.pyOut, py, mark);
-  renderOutput(el.rsOut, rs, mark, res.verdict === "stopped" ? "stop" : "err");
+  const stopped = res.verdict === "stopped";
+  renderOutput(el.rsOut, stopped ? { ...rs, stderr: stopText(rs.stderr) } : rs, mark, stopped ? "stop" : "err");
   const bothFailed = py.code !== 0 && rs.code !== 0;
   if (res.verdict === "same") {
     setVerdict("same", "Same", bothFailed ? "output, and both stopped with an error" : "output, error and exit code");
@@ -416,41 +436,192 @@ async function run() {
   else setVerdict("different", "Different", "a py2rs bug: the first difference is marked");
 }
 
-/* ------------------------------------------------------------ wiring */
+/* ------------------------------------------------------------ examples menu */
 
+let examples = [];
 let shown = null;  // the example in the editor, or null once the code is the person's own
 
 function markExample(ex) {
   shown = ex;
   if (ex) state.file = state.fileName = "";
-  for (const b of el.examples.querySelectorAll("button")) b.setAttribute("aria-current", String(b.dataset.name === ex?.name));
-  el.ownCode.hidden = Boolean(ex);
+  el.exampleName.textContent = ex ? ex.title : state.fileName || "Your own code";
+  document.title = `py2rs: ${el.exampleName.textContent}`;
+  for (const b of menuItems()) b.setAttribute("aria-checked", String(b.dataset.name === ex?.name));
+}
+
+const menuItems = () => [...el.examplesMenu.querySelectorAll('[role="menuitemradio"]')];
+
+function openMenu() {
+  el.examplesMenu.hidden = false;
+  el.examplesButton.setAttribute("aria-expanded", "true");
+  const items = menuItems();
+  (items.find((b) => b.getAttribute("aria-checked") === "true") || items[0])?.focus();
+}
+
+function closeMenu(refocus) {
+  if (el.examplesMenu.hidden) return;
+  el.examplesMenu.hidden = true;
+  el.examplesButton.setAttribute("aria-expanded", "false");
+  if (refocus) el.examplesButton.focus();
+}
+
+function chooseExample(ex) {
+  closeMenu(false);
+  markExample(ex);
+  setSource(ex.source);
+  el.source.setSelectionRange(0, 0);
+  el.source.focus({ preventScroll: true });
+  remember();
 }
 
 async function loadExamples() {
-  const { examples } = await api("/api/examples");
+  ({ examples } = await api("/api/examples"));
   for (const ex of examples) {
     const b = document.createElement("button");
     b.type = "button";
+    b.setAttribute("role", "menuitemradio");
+    b.setAttribute("aria-checked", "false");
     b.dataset.name = ex.name;
+    b.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>';
     const title = document.createElement("strong");
     title.textContent = ex.title;
     const note = document.createElement("span");
     note.textContent = ex.note;
     b.append(title, note);
-    b.addEventListener("click", () => {
-      markExample(ex);
-      setSource(ex.source);
-      el.source.setSelectionRange(0, 0);
-      el.source.focus({ preventScroll: true });
-    });
-    const li = document.createElement("li");
-    li.append(b);
-    el.examples.append(li);
+    b.addEventListener("click", () => chooseExample(ex));
+    el.examplesMenu.append(b);
   }
-  if (examples.length) {
-    markExample(examples[0]);
-    await setSource(examples[0].source);
+  const foot = document.createElement("p");
+  foot.className = "menu-foot";
+  foot.textContent = "Or open a .py file of your own, or simply type in the editor.";
+  el.examplesMenu.append(foot);
+}
+
+el.examplesButton.addEventListener("click", () => (el.examplesMenu.hidden ? openMenu() : closeMenu(true)));
+el.examplesButton.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" && el.examplesMenu.hidden) { e.preventDefault(); openMenu(); }
+});
+el.examplesMenu.addEventListener("keydown", (e) => {
+  const items = menuItems();
+  const i = items.indexOf(document.activeElement);
+  const go = (k) => { e.preventDefault(); items[(k + items.length) % items.length].focus(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(items.length - 1);
+  else if (e.key === "Escape") { e.preventDefault(); closeMenu(true); }
+  else if (e.key === "Tab") closeMenu(false);
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".picker")) closeMenu(false);
+});
+
+/* ------------------------------------------------------------ remembered between launches */
+
+let rememberTimer = 0;
+function remember() {
+  if (location.hash === "#run") return;  // the README picture leaves the settings alone
+  clearTimeout(rememberTimer);
+  rememberTimer = setTimeout(() => {
+    api("/api/settings", { set: { source: el.source.value, example: shown?.name || "", file: state.fileName } })
+      .catch(() => {});
+  }, 600);
+}
+
+/* ------------------------------------------------------------ light and dark */
+
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+let chosenTheme = document.documentElement.dataset.theme || "";  // "" follows Windows
+
+function applyTheme() {
+  const dark = chosenTheme ? chosenTheme === "dark" : systemDark.matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#1b2228" : "#dbe1e4";
+  el.theme.setAttribute("aria-pressed", String(dark));
+  el.theme.title = dark ? "Switch to light mode" : "Switch to dark mode";
+  el.theme.querySelector("use").setAttribute("href", dark ? "#i-sun" : "#i-moon");
+  el.theme.querySelector(".btn-label").textContent = dark ? "Light" : "Dark";
+}
+applyTheme();
+systemDark.addEventListener("change", applyTheme);
+el.theme.addEventListener("click", () => {
+  chosenTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme();
+  api("/api/settings", { set: { theme: chosenTheme } }).catch(() => {});
+});
+
+/* ------------------------------------------------------------ why a helper exists */
+
+function showTip(span) {
+  const name = span.dataset.help;
+  el.tipName.textContent = `${name}()`;
+  const em = document.createElement("em");
+  em.textContent = "Click to read the helper.";
+  el.tipText.replaceChildren(...withCode(state.notes[name] || ""), em);
+  el.tip.hidden = false;
+  const r = span.getBoundingClientRect();
+  const w = el.tip.offsetWidth, h = el.tip.offsetHeight;
+  const left = Math.min(Math.max(8, r.left - 12), innerWidth - w - 8);
+  const top = r.bottom + 8 + h < innerHeight ? r.bottom + 8 : r.top - h - 8;
+  el.tip.style.left = `${left}px`;
+  el.tip.style.top = `${top}px`;
+}
+
+function hideTip() { el.tip.hidden = true; }
+
+el.rsCode.addEventListener("mouseover", (e) => {
+  const span = e.target.closest(".t-help");
+  if (span) showTip(span);
+});
+el.rsCode.addEventListener("mouseout", (e) => {
+  if (e.target.closest(".t-help") && !e.relatedTarget?.closest?.(".t-help")) hideTip();
+});
+el.rsCode.addEventListener("click", (e) => {
+  const span = e.target.closest(".t-help");
+  if (!span) return;
+  hideTip();
+  showHelper(span.dataset.help);
+});
+
+// Unfold the helpers and bring one into view.
+function showHelper(name) {
+  if (!state.runtimeOpen) { state.runtimeOpen = true; paintRust(); }
+  const cut = state.rust.indexOf(HELPERS_MARK);
+  if (cut < 0) return;
+  const lines = state.rust.slice(cut + 1).split("\n");
+  const j = lines.findIndex((l) => new RegExp(`^(fn|trait|struct) ${name}\\b`).test(l));
+  if (j < 0) return;
+  let first = j;
+  while (first > 0 && lines[first - 1].startsWith("///")) first--;
+  const row = state.mineLines + 1 + first;  // the fold button takes one row
+  const box = el.rsCode.closest(".readonly");
+  box.scrollTo({ top: Math.max(0, PAD_TOP + row * LINE - 60), behavior: quietMotion.matches ? "auto" : "smooth" });
+  const wrap = el.rsCode.parentElement;
+  wrap.querySelectorAll(".link").forEach((b) => b.remove());
+  for (let r = row; r <= state.mineLines + 1 + j; r++) {
+    const b = document.createElement("div");
+    b.className = "link";
+    b.style.top = `${PAD_TOP + r * LINE}px`;
+    b.style.width = `${el.rsCode.offsetWidth}px`;
+    wrap.prepend(b);
+  }
+}
+
+/* ------------------------------------------------------------ wiring */
+
+async function start() {
+  await loadExamples();
+  const saved = location.hash === "#run" ? {} : await api("/api/settings").catch(() => ({}));
+  const ex = examples.find((e) => e.name === saved.example);
+  if (saved.source && !(ex && ex.source === saved.source)) {
+    // The code on screen when the app last closed: the person's own.
+    state.fileName = saved.file || "";
+    state.file = state.fileName.replace(/\.[^.]*$/, "");
+    markExample(null);
+    await setSource(saved.source);
+  } else if (ex || examples.length) {
+    markExample(ex || examples[0]);
+    await setSource((ex || examples[0]).source);
   }
   // Opening the app at #run runs the first example at once (used for the README picture).
   if (location.hash === "#run") run();
@@ -483,24 +654,29 @@ async function heartbeat() {
   }
 }
 
-el.source.addEventListener("input", () => {
-  if (shown && shown.source !== el.source.value) markExample(null);
-  paintPython();
-  resetRun();
-  scheduleTranslate();
-});
-el.source.addEventListener("scroll", syncScroll);
-el.source.addEventListener("keydown", onKey);
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target !== el.source) { e.preventDefault(); run(); }
-});
-el.run.addEventListener("click", run);
-el.copy.addEventListener("click", async () => {
+// A button says what it just did for a moment.
+function flash(button, text) {
+  const label = button.querySelector(".btn-label");
+  const use = button.querySelector("use");
+  const was = [label.textContent, use.getAttribute("href")];
+  label.textContent = text;
+  use.setAttribute("href", "#i-check");
+  button.classList.add("done");
+  setTimeout(() => {
+    [label.textContent] = was;
+    use.setAttribute("href", was[1]);
+    button.classList.remove("done");
+  }, 1400);
+}
+
+async function copyRust() {
+  if (!state.rust) return;
   await navigator.clipboard.writeText(state.rust);
-  el.copy.textContent = "Copied";
-  setTimeout(() => { el.copy.textContent = "Copy"; }, 1400);
-});
-el.save.addEventListener("click", async () => {
+  flash(el.copy, "Copied");
+}
+
+async function saveRust() {
+  if (!state.rust) return;
   const name = (shown?.name || state.file || "program") + ".rs";
   if (window.showSaveFilePicker) {
     try {
@@ -508,8 +684,7 @@ el.save.addEventListener("click", async () => {
       const w = await handle.createWritable();
       await w.write(state.rust);
       await w.close();
-      el.save.textContent = "Saved";
-      setTimeout(() => { el.save.textContent = "Save .rs"; }, 1400);
+      flash(el.save, "Saved");
     } catch { /* the person closed the dialog */ }
     return;
   }
@@ -518,16 +693,39 @@ el.save.addEventListener("click", async () => {
   a.download = name;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+el.source.addEventListener("input", () => {
+  if (shown && shown.source !== el.source.value) markExample(null);
+  paintPython();
+  resetRun();
+  scheduleTranslate();
+  remember();
 });
+el.source.addEventListener("scroll", syncScroll);
+el.source.addEventListener("keydown", onKey);
+document.addEventListener("keydown", (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (!mod) return;
+  const key = e.key.toLowerCase();
+  if (e.key === "Enter" && e.target !== el.source) { e.preventDefault(); run(); }
+  else if (key === "o" && !e.shiftKey) { e.preventDefault(); el.openFile.click(); }
+  else if (key === "s" && !e.shiftKey) { e.preventDefault(); saveRust(); }
+  else if (key === "c" && e.shiftKey) { e.preventDefault(); copyRust(); }
+});
+el.run.addEventListener("click", run);
+el.copy.addEventListener("click", copyRust);
+el.save.addEventListener("click", saveRust);
 /* ------------------------------------------------------------ opening a .py file */
 
 async function openPython(file) {
   if (!file) return;
   const text = await file.text();
-  markExample(null);
   state.file = file.name.replace(/\.[^.]*$/, "") || "program";
   state.fileName = file.name;
+  markExample(null);
   await setSource(text.replace(/\r\n?/g, "\n"));
+  remember();
   el.source.setSelectionRange(0, 0);
   el.source.focus({ preventScroll: true });
 }
@@ -556,4 +754,4 @@ window.addEventListener("pagehide", () => {
 paintPython();
 heartbeat();
 setInterval(heartbeat, 4000);
-loadExamples();
+start();
