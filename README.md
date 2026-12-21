@@ -26,7 +26,8 @@ py2rs comes as a Windows app (it runs elsewhere in a browser window too) and as 
 
 ![py2rs app](docs/app.png)
 
-Write Python on the left; the Rust appears on the right as you type. **Run both** runs your
+Write Python on the left, open a `.py` file, drop one on the editor, or pick one of the
+examples on the side; the Rust appears on the right as you type. **Run both** runs your
 Python and compiles and runs the Rust, then stamps the result:
 
 - **Same**: identical output, and an error in both or in neither (with the exact runtime, the
@@ -38,6 +39,9 @@ Python and compiles and runs the Rust, then stamps the result:
 A refused line is marked in the editor, with the reason next to it. The helpers of plain Rust,
 or the runtime of the exact translation, are folded away under your own code. When a program
 cannot be plain Rust, a note above the code says which line and why.
+
+In plain Rust, the Python line under the cursor and the Rust lines it became are marked
+together; point at a Rust line to see the Python line it came from.
 
 ## Examples
 

@@ -73,7 +73,7 @@ def do_translate(source: str) -> dict:
         return {"error": {"kind": "unsupported", "line": e.line, "column": e.column(source),
                           "message": e.message, "text": e.render(source, "program.py")}}
     why = None if tr.clean else {"line": tr.line, "reason": tr.reason}
-    return {"rust": tr.rust, "plain": tr.clean, "why": why}
+    return {"rust": tr.rust, "plain": tr.clean, "why": why, "origins": tr.origins}
 
 
 def run_python(source: str, stdin: str) -> dict:

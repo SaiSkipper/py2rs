@@ -85,6 +85,19 @@ class AppServer(unittest.TestCase):
         err = json.loads(body)["error"]
         self.assertEqual((err["kind"], err["line"]), ("unsupported", 1))
 
+    def test_line_origins(self) -> None:
+        # Each plain Rust line names the Python line it came from, so the app can link them.
+        source = "def square(n: int) -> int:\n    return n * n\n\nfor i in range(3):\n    print(square(i))\n"
+        res = json.loads(self.request("POST", "/api/translate", {"source": source})[1])
+        rust = res["rust"].split("\n")
+        self.assertEqual(len(res["origins"]), len(rust))
+        found = {line.strip(): o for line, o in zip(rust, res["origins"])}
+        self.assertEqual(found["fn square(n: i64) -> i64 {"], 1)
+        self.assertEqual(found["n * n"], 2)
+        self.assertEqual(found["for i in 0..3_i64 {"], 4)
+        self.assertEqual(found['println!("{}", square(i));'], 5)
+        self.assertEqual(res["origins"][0], 0)  # the header comment
+
     def test_plain_verdict(self) -> None:
         ok = {"stdout": "1\n", "stderr": "", "code": 0}
         self.assertEqual(server.plain_verdict(ok, dict(ok, code=0)), "same")

@@ -35,6 +35,10 @@
     <div class="pane-head">
       <h2 id="py-title">Python</h2>
       <span id="py-meta" class="meta">Type-annotated Python. It translates as you type.</span>
+      <span class="tools">
+        <button type="button" id="open" class="ghost" title="Open a Python file (or drop one on the editor)">Open .py</button>
+        <input type="file" id="open-file" accept=".py,.pyw,text/x-python,text/plain" hidden>
+      </span>
     </div>
     <div class="editor" id="editor">
       <div class="gutter" id="py-gutter" aria-hidden="true"></div>

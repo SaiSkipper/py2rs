@@ -26,7 +26,7 @@ body {
   color: var(--ink);
   font: 14px/1.45 var(--ui);
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-columns: 164px minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   overflow: hidden;
 }
@@ -55,11 +55,11 @@ button, select, summary { font: inherit; color: inherit; }
 
 /* ---------------------------------------------------------------- examples */
 .shelf {
-  padding: 4px 0 18px 18px;
+  padding: 4px 0 18px 14px;
   overflow: auto;
   min-height: 0;
 }
-.shelf h2 { font-size: 15px; padding: 9px 0 8px 12px; }
+.shelf h2 { font-size: 15px; padding: 9px 0 8px 10px; }
 .shelf ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .shelf button {
   display: block;
@@ -68,11 +68,12 @@ button, select, summary { font: inherit; color: inherit; }
   background: none;
   border: 0;
   border-radius: 5px;
-  padding: 8px 12px 9px;
+  padding: 6px 10px 7px;
   cursor: pointer;
 }
 .shelf button strong { display: block; font-weight: 600; }
-.shelf button span { display: block; color: var(--slate); font-size: 12.5px; line-height: 1.35; margin-top: 1px; }
+.shelf button span { display: none; color: var(--slate); font-size: 12px; line-height: 1.35; margin-top: 2px; }
+.shelf button[aria-current="true"] span { display: block; }
 .shelf button:hover { background: rgba(246, 248, 248, 0.6); }
 .shelf button[aria-current="true"] {
   background: var(--sheet);
@@ -80,7 +81,7 @@ button, select, summary { font: inherit; color: inherit; }
 }
 .shelf .own {
   margin: 10px 0 0;
-  padding: 8px 12px;
+  padding: 6px 10px;
   border-radius: 5px;
   background: var(--sheet);
   box-shadow: inset 3px 0 #8fa3b1;
@@ -224,7 +225,20 @@ button, select, summary { font: inherit; color: inherit; }
 .readonly { overflow: auto; align-items: start; }
 .readonly .gutter { position: sticky; left: 0; background: var(--sheet); z-index: 1; overflow: visible; }
 .readonly .code-wrap { overflow: visible; }
-.readonly .highlight { height: auto; width: max-content; min-width: 100%; outline: none; }
+.readonly .highlight { height: auto; width: max-content; min-width: 100%; outline: none; position: relative; z-index: 1; }
+
+/* the Python line under the caret and the Rust lines it became */
+.link {
+  position: absolute;
+  left: 0;
+  height: var(--code-line);
+  background: #dce5ea;
+  box-shadow: inset 3px 0 #8fa3b1;
+  pointer-events: none;
+  z-index: 0;
+}
+.python .link { right: 0; }
+.editor.dropping { outline: 2px dashed #8fa3b1; outline-offset: -6px; }
 
 /* token colours, shared by both languages */
 .t-kw { color: #7a3b8f; }
@@ -394,5 +408,5 @@ button, select, summary { font: inherit; color: inherit; }
   body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
   .shelf { padding: 0 18px 8px; overflow: visible; }
   .shelf ul { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; }
-  .shelf button span { display: none; }
+  .shelf button span, .shelf button[aria-current="true"] span { display: none; }
 }

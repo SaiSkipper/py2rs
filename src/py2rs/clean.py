@@ -53,6 +53,30 @@ class Translation:
     clean: bool  # plain Rust (True) or the exact runtime (False)
     reason: str = ""  # why the runtime was needed
     line: int = 0
+    # for plain Rust: the Python line each Rust line came from (0 for none), by Rust line - 1
+    origins: list[int] = field(default_factory=list)
+
+
+# Emitted lines carry the Python line they came from as a tag at the end,
+# which program() strips into Translation.origins.
+TAG_OPEN, TAG_CLOSE = "\ue000", "\ue001"
+
+
+def tag(line: str, lineno: int | None) -> str:
+    return f"{line}{TAG_OPEN}{lineno}{TAG_CLOSE}" if lineno else line
+
+
+def untag(text: str) -> tuple[str, list[int]]:
+    lines, origins = [], []
+    for ln in text.split("\n"):
+        k = ln.rfind(TAG_OPEN)
+        if k >= 0 and ln.endswith(TAG_CLOSE):
+            origins.append(int(ln[k + 1:-1]))
+            ln = ln[:k]
+        else:
+            origins.append(0)
+        lines.append(ln)
+    return "\n".join(lines), origins
 
 
 def translate_clean(source: str, filename: str = "<input>") -> Translation:
@@ -65,12 +89,12 @@ def translate_clean(source: str, filename: str = "<input>") -> Translation:
     except RecursionError:
         raise Unsupported(None, "the program is nested too deeply") from None
     try:
-        rust = Clean(base, tree).program()
+        rust, origins = untag(Clean(base, tree).program())
     except NotClean as e:
         return Translation(exact, False, e.reason, e.line)
     except RecursionError:
         return Translation(exact, False, "the program is nested too deeply")
-    return Translation(rust, True)
+    return Translation(rust, True, origins=origins)
 
 
 # ---------------------------------------------------------------- data
@@ -341,6 +365,7 @@ class Clean:
         self.repr_classes: set[str] = set()  # classes that need Repr
         self.eq_classes: set[str] = set()
         self.tmp_n = 0
+        self.at: int | None = None  # the Python line being translated
 
     def fail(self, node, why: str):
         raise NotClean(node, why)
@@ -362,7 +387,7 @@ class Clean:
         return t
 
     def emit(self, line: str) -> None:
-        self.lines.append("    " * self.ind + line if line else "")
+        self.lines.append(tag("    " * self.ind + line, self.at) if line else "")
 
     def tmp(self, base: str) -> str:
         self.tmp_n += 1
@@ -393,9 +418,11 @@ class Clean:
                      and not (self.b.const_name(s) in self.b.consts and self.b.is_const_def(s, body))]
         items: list[str] = []
         consts = []
+        const_lines = {self.b.const_name(s): s.lineno for s in body if self.b.const_name(s) in self.b.consts}
         for name, (t, code) in self.b.consts.items():
             rt = "&str" if t == STR else rust_type(t)
-            consts.append(f"const {self.const_ident(name)}: {rt} = {code.removesuffix('_i64').removesuffix('_f64')};")
+            consts.append(tag(f"const {self.const_ident(name)}: {rt} = "
+                              f"{code.removesuffix('_i64').removesuffix('_f64')};", const_lines.get(name)))
         main_text = self.function_text(("main",), None, None, main_code)
         fn_texts = []
         for f in funcs:
@@ -698,9 +725,10 @@ class Clean:
             self.emit(line)
         self.block(body)
         lines = self.lines
-        if body and isinstance(body[-1], ast.Return) and body[-1].value is not None and lines \
-                and lines[-1].startswith("    return ") and lines[-1].endswith(";"):
-            lines[-1] = "    " + lines[-1][len("    return "):-1]
+        if body and isinstance(body[-1], ast.Return) and body[-1].value is not None and lines:
+            last, origin = untag(lines[-1])
+            if last.startswith("    return ") and last.endswith(";"):
+                lines[-1] = tag("    " + last[len("    return "):-1], origin[0])
         self.lines, self.ind, self.fn = saved
         if key == ("main",):
             head = "fn main() {"
@@ -711,7 +739,7 @@ class Clean:
             if cls is None and name == "main":
                 self.fail(sig.node, "a function called `main` would clash with Rust's main")
             ret = "" if sig.ret == NONE else f" -> {rust_type(sig.ret)}"
-            head = f"fn {name}({', '.join(params)}){ret} {{"
+            head = tag(f"fn {name}({', '.join(params)}){ret} {{", sig.node.lineno)
         return "\n".join([head] + lines + ["}"])
 
     # ------------------------------------------------------------ classes
@@ -738,7 +766,7 @@ class Clean:
         if info.name in self.eq_classes:
             derive.append("PartialEq")
         out.append(f"#[derive({', '.join(derive)})]")
-        out.append(f"struct {info.rust} {{")
+        out.append(tag(f"struct {info.rust} {{", info.node.lineno))
         out.extend(fields)
         out.append("}")
         if methods:
@@ -842,7 +870,7 @@ class Clean:
         if missing:
             self.fail(sig.node, f"__init__ must set self.{missing[0]} directly")
         init = ", ".join(values[f] for f in info.fields)
-        return "\n".join([f"fn new({', '.join(params)}) -> {info.rust} {{"] + lines
+        return "\n".join([tag(f"fn new({', '.join(params)}) -> {info.rust} {{", sig.node.lineno)] + lines
                          + [f"    {info.rust} {{ {init} }}", "}"])
 
     # ------------------------------------------------------------ statements
@@ -879,7 +907,11 @@ class Clean:
         m = getattr(self, "s_" + type(s).__name__, None)
         if m is None:
             self.fail(s, f"the `{type(s).__name__}` statement has no plain Rust form here")
-        m(s)
+        outer, self.at = self.at, s.lineno
+        try:
+            m(s)
+        finally:
+            self.at = outer
 
     def s_Pass(self, s) -> None:
         pass

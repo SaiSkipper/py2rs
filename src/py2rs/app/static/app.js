@@ -13,11 +13,15 @@ const el = {
   stdin: $("stdin"), stdinBox: $("stdin-box"),
   pyOut: $("py-out"), rsOut: $("rs-out"), pyRunMeta: $("py-run-meta"), rsRunMeta: $("rs-run-meta"),
   verdict: $("verdict"), verdictWord: $("verdict-word"), verdictNote: $("verdict-note"),
-  copy: $("copy"), save: $("save"),
+  copy: $("copy"), save: $("save"), open: $("open"), openFile: $("open-file"),
 };
 
 const state = { rust: "", plain: false, refusedLine: 0, runtimeOpen: false, translateSeq: 0, running: false,
-                ran: false };
+                ran: false,
+                origins: [],   // plain Rust only: the Python line each Rust line came from (0 for none)
+                mineLines: 0,  // Rust lines shown above the helpers
+                linked: 0,     // the Python line whose Rust lines are marked
+                file: "", fileName: "" };  // an opened .py file: its name without and with the extension
 
 async function api(path, body = {}) {
   const r = await fetch(path, {
@@ -109,6 +113,7 @@ function syncScroll() {
   el.pyHi.scrollLeft = el.source.scrollLeft;
   el.pyGutter.scrollTop = el.source.scrollTop;
   paintBand();
+  paintPyLink();
 }
 
 function insert(text) {
@@ -167,6 +172,7 @@ async function translateNow() {
 
 function showRefusal(err, source) {
   state.rust = "";
+  state.origins = [];
   state.plain = false;
   state.refusedLine = err.line || 0;
   el.rsBody.hidden = true;
@@ -202,6 +208,7 @@ function withCode(message) {
 function showRust(res) {
   state.rust = res.rust;
   state.plain = res.plain;
+  state.origins = res.plain ? res.origins || [] : [];
   state.refusedLine = 0;
   el.modeNote.hidden = res.plain;
   if (!res.plain) {
@@ -214,7 +221,8 @@ function showRust(res) {
   el.rsBody.hidden = false;
   el.copy.disabled = el.save.disabled = false;
   el.run.disabled = state.running;
-  el.pyMeta.textContent = "Translated. Press Run both to compare the two programs.";
+  el.pyMeta.textContent = (state.fileName ? `${state.fileName}: translated.` : "Translated.") +
+    " Press Run both to compare the two programs.";
   paintRust();
   paintPython();
 }
@@ -226,6 +234,7 @@ function paintRust() {
   const mine = (cut < 0 ? rust : rust.slice(0, cut)).replace(/\n+$/, "");
   const runtime = cut < 0 ? "" : rust.slice(cut + 1).replace(/\n+$/, "");
   const mineLines = mine.split("\n").length;
+  state.mineLines = mineLines;
   const runtimeLines = runtime ? runtime.split("\n").length : 0;
   const n = runtimeLines.toLocaleString("en");
 
@@ -254,7 +263,73 @@ function paintRust() {
   el.rsCode.innerHTML = html;
   el.rsGutter.innerHTML = gutter;
   $("fold")?.addEventListener("click", () => { state.runtimeOpen = !state.runtimeOpen; paintRust(); });
+  linkTo(document.activeElement === el.source ? caretLine() : state.linked, false);
 }
+
+/* ------------------------------------------------------------ which Rust lines came from which Python line */
+
+const quietMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+function rustRows(pyLine) {
+  const rows = [];
+  if (!pyLine) return rows;
+  state.origins.forEach((o, i) => { if (o === pyLine && i < state.mineLines) rows.push(i); });
+  return rows;
+}
+
+// Mark a Python line and the Rust lines it became; scroll the Rust into view if asked.
+function linkTo(pyLine, scroll) {
+  const rows = rustRows(pyLine);
+  state.linked = rows.length ? pyLine : 0;
+  const wrap = el.rsCode.parentElement;
+  wrap.querySelectorAll(".link").forEach((b) => b.remove());
+  for (const i of rows) {
+    const b = document.createElement("div");
+    b.className = "link";
+    b.style.top = `${PAD_TOP + i * LINE}px`;
+    b.style.width = `${el.rsCode.offsetWidth}px`;
+    wrap.prepend(b);
+  }
+  paintPyLink();
+  if (scroll && rows.length) {
+    const box = el.rsCode.closest(".readonly");
+    const top = PAD_TOP + rows[0] * LINE;
+    const bottom = PAD_TOP + (rows[rows.length - 1] + 1) * LINE;
+    if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) {
+      box.scrollTo({ top: Math.max(0, top - box.clientHeight / 3), behavior: quietMotion.matches ? "auto" : "smooth" });
+    }
+  }
+}
+
+function paintPyLink() {
+  let band = document.querySelector(".python .link");
+  if (!state.linked) { band?.remove(); return; }
+  if (!band) {
+    band = document.createElement("div");
+    band.className = "link";
+    el.pyHi.before(band);
+  }
+  band.style.top = `${PAD_TOP + (state.linked - 1) * LINE - el.source.scrollTop}px`;
+}
+
+function caretLine() {
+  return el.source.value.slice(0, el.source.selectionStart).split("\n").length;
+}
+
+let hovering = false;
+document.addEventListener("selectionchange", () => {
+  if (document.activeElement === el.source && !hovering) linkTo(caretLine(), true);
+});
+el.rsCode.addEventListener("mousemove", (e) => {
+  const i = Math.floor((e.clientY - el.rsCode.getBoundingClientRect().top - PAD_TOP) / LINE);
+  const o = i >= 0 && i < state.mineLines ? state.origins[i] || 0 : 0;
+  hovering = true;
+  if (o !== state.linked) linkTo(o, false);
+});
+el.rsCode.addEventListener("mouseleave", () => {
+  hovering = false;
+  linkTo(document.activeElement === el.source ? caretLine() : 0, false);
+});
 
 /* ------------------------------------------------------------ running */
 
@@ -347,6 +422,7 @@ let shown = null;  // the example in the editor, or null once the code is the pe
 
 function markExample(ex) {
   shown = ex;
+  if (ex) state.file = state.fileName = "";
   for (const b of el.examples.querySelectorAll("button")) b.setAttribute("aria-current", String(b.dataset.name === ex?.name));
   el.ownCode.hidden = Boolean(ex);
 }
@@ -425,7 +501,7 @@ el.copy.addEventListener("click", async () => {
   setTimeout(() => { el.copy.textContent = "Copy"; }, 1400);
 });
 el.save.addEventListener("click", async () => {
-  const name = (shown?.name || "program") + ".rs";
+  const name = (shown?.name || state.file || "program") + ".rs";
   if (window.showSaveFilePicker) {
     try {
       const handle = await showSaveFilePicker({ suggestedName: name, types: [{ description: "Rust source", accept: { "text/plain": [".rs"] } }] });
@@ -443,6 +519,36 @@ el.save.addEventListener("click", async () => {
   a.click();
   URL.revokeObjectURL(a.href);
 });
+/* ------------------------------------------------------------ opening a .py file */
+
+async function openPython(file) {
+  if (!file) return;
+  const text = await file.text();
+  markExample(null);
+  state.file = file.name.replace(/\.[^.]*$/, "") || "program";
+  state.fileName = file.name;
+  await setSource(text.replace(/\r\n?/g, "\n"));
+  el.source.setSelectionRange(0, 0);
+  el.source.focus({ preventScroll: true });
+}
+
+el.open.addEventListener("click", () => el.openFile.click());
+el.openFile.addEventListener("change", () => { openPython(el.openFile.files[0]); el.openFile.value = ""; });
+const pyEditor = $("editor");
+pyEditor.addEventListener("dragover", (e) => {
+  if (![...e.dataTransfer.items].some((i) => i.kind === "file")) return;
+  e.preventDefault();
+  pyEditor.classList.add("dropping");
+});
+pyEditor.addEventListener("dragleave", () => pyEditor.classList.remove("dropping"));
+pyEditor.addEventListener("drop", (e) => {
+  const file = e.dataTransfer.files[0];
+  pyEditor.classList.remove("dropping");
+  if (!file) return;
+  e.preventDefault();
+  openPython(file);
+});
+
 window.addEventListener("pagehide", () => {
   navigator.sendBeacon("/api/bye", new Blob([JSON.stringify({ token: TOKEN })], { type: "application/json" }));
 });
