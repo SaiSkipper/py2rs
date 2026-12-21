@@ -71,10 +71,32 @@ class AppServer(unittest.TestCase):
     def test_translate(self) -> None:
         status, body = self.request("POST", "/api/translate", {"source": "print(-7 // 2)\n"})
         self.assertEqual(status, 200)
-        self.assertIn("py::floordiv", json.loads(body)["rust"])
+        res = json.loads(body)
+        self.assertTrue(res["plain"])
+        self.assertIn("div_euclid", res["rust"])
+        self.assertNotIn("mod py", res["rust"])
+        # A list shared by two names has no plain Rust form: the exact runtime, with the reason.
+        shared = "a = [1]\nb = a\nb.append(2)\nprint(a)\n"
+        res = json.loads(self.request("POST", "/api/translate", {"source": shared})[1])
+        self.assertFalse(res["plain"])
+        self.assertEqual(res["why"]["line"], 2)
+        self.assertIn("mod py", res["rust"])
         status, body = self.request("POST", "/api/translate", {"source": "import os\n"})
         err = json.loads(body)["error"]
         self.assertEqual((err["kind"], err["line"]), ("unsupported", 1))
+
+    def test_plain_verdict(self) -> None:
+        ok = {"stdout": "1\n", "stderr": "", "code": 0}
+        self.assertEqual(server.plain_verdict(ok, dict(ok, code=0)), "same")
+        failed = {"stdout": "1\n", "stderr": "IndexError: list index out of range", "code": 1}
+        self.assertEqual(server.plain_verdict(failed, dict(failed, code=101)), "same")
+        overflow = {"stdout": "1\n", "stderr": "attempt to multiply with overflow", "code": 101}
+        self.assertEqual(server.plain_verdict(dict(ok, stdout="1\n2\n"), overflow), "stopped")
+        self.assertEqual(server.plain_verdict(dict(ok, stdout="2\n"), overflow), "different")
+        self.assertEqual(server._rust_error("thread 'main' (7) panicked at main.rs:4:5:\n"
+                                            "ZeroDivisionError: division by zero\n"
+                                            "note: run with `RUST_BACKTRACE=1` environment variable to "
+                                            "display a backtrace\n"), "ZeroDivisionError: division by zero")
 
     def test_examples(self) -> None:
         status, body = self.request("POST", "/api/examples", {})

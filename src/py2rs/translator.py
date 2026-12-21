@@ -168,6 +168,8 @@ class Translator:
         self.uses_classes = False
         self.current: ast.AST | None = None
         self.module_names: set[str] = set()
+        # The type of every expression and bound name, for the clean emitter.
+        self.types: dict[ast.AST, Type] = {}
 
     # ------------------------------------------------------------ helpers
 
@@ -1160,6 +1162,7 @@ class Translator:
         if isinstance(target, ast.Name):
             rust = self.local_ident(target.id) if target.id not in self.scope.vars else self.scope.vars[target.id].rust
             self.scope.vars[target.id] = Var(t, rust)
+            self.types[target] = t
             return rust
         if not isinstance(t, TupleT) or len(t.items) != len(target.elts):
             self.fail(node, f"cannot unpack {t} into {len(target.elts)} names")
@@ -1303,6 +1306,7 @@ class Translator:
             self.fail(node, "store this as a list first, for example list(...)")
         var = scope.vars.get(name)
         if var is not None:
+            self.types[target] = var.type
             self.check_assignable(var.type, value, node, f"`{name}`")
             if name in scope.direct_loop_vars:
                 self.fail(node, f"assigning to the loop variable `{name}` is not supported")
@@ -1313,6 +1317,7 @@ class Translator:
         self.check_assignable(t, value, node, f"`{name}`")
         rust = self.local_ident(name)
         scope.vars[name] = Var(t, rust)
+        self.types[target] = t
         if scope.depth == 0:
             mut = "mut " if scope.counts[name] > 1 else ""
             self.emit(f"let {mut}{rust}: {t.rust()} = {value.own};")
@@ -1491,6 +1496,7 @@ class Translator:
         self.current = node
         ex = method(node, expect)
         self.current = saved
+        self.types[node] = ex.type
         return ex
 
     def unsupported_expr(self, node: ast.expr) -> str:
@@ -2476,6 +2482,7 @@ class Translator:
             if len(a.args) != 1 or a.vararg or a.kwarg or a.kwonlyargs or a.defaults:
                 self.fail(node, "key= lambdas must take exactly one argument")
             pname = a.args[0].arg
+            self.types[a.args[0]] = item_t
             saved_vars = dict(self.scope.vars)
             saved_assigned = self.assigned
             saved_direct = set(self.scope.direct_loop_vars)

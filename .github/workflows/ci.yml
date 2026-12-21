@@ -32,6 +32,8 @@ jobs:
         run: python tests/difftest.py
       - name: random programs, in both languages
         run: python tests/fuzz.py --seeds ${{ inputs.seeds || '40' }}
+      - name: random programs, as plain Rust
+        run: python tests/fuzz.py --clean --seeds ${{ inputs.seeds || '40' }} --start 100000
 
   translate:
     name: translate on ${{ matrix.os }}

@@ -186,6 +186,15 @@ button, select, summary { font: inherit; color: inherit; }
 }
 
 .rust-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mode-note {
+  margin: 0;
+  padding: 8px 14px 9px 18px;
+  font-size: 13px;
+  color: var(--ink);
+  border-bottom: 1px solid var(--rule);
+  background: linear-gradient(var(--ochre), var(--ochre)) left / 3px 100% no-repeat, var(--ochre-wash);
+}
+.mode-note code { font: 0.92em var(--mono); }
 .readonly { overflow: auto; align-items: start; }
 .readonly .gutter { position: sticky; left: 0; background: var(--sheet); z-index: 1; overflow: visible; }
 .readonly .code-wrap { overflow: visible; }

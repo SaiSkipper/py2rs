@@ -2,9 +2,10 @@
 
 [![ci](https://github.com/SaiSkipper/py2rs/actions/workflows/ci.yml/badge.svg)](https://github.com/SaiSkipper/py2rs/actions/workflows/ci.yml)
 
-Translate type-annotated Python into Rust that prints exactly what the Python prints. When a
-line cannot be translated exactly, py2rs refuses it and names the line and the reason. It never
-hands back Rust that quietly behaves differently.
+Translate type-annotated Python into Rust that prints exactly what the Python prints. Where it
+can, the Rust is the plain Rust a person would write: `println!`, `for i in 0..n`, `Vec`,
+`HashMap`, structs with methods. When a line cannot be translated exactly, py2rs refuses it and
+names the line and the reason. It never hands back Rust that quietly behaves differently.
 
 That promise is narrower than "any Python", on purpose. Python and Rust disagree in many small
 places, and a translator that guesses gets them wrong without telling anyone:
@@ -28,13 +29,15 @@ py2rs comes as a Windows app (it runs elsewhere in a browser window too) and as 
 Write Python on the left; the Rust appears on the right as you type. **Run both** runs your
 Python and compiles and runs the Rust, then stamps the result:
 
-- **Same**: identical output, error message and exit code.
+- **Same**: identical output, and an error in both or in neither (with the exact runtime, the
+  same error message and exit code too).
 - **Stopped**: the Rust program stopped where 64-bit numbers are not enough, after printing
   everything Python printed up to that point.
 - **Different**: a py2rs bug. The first differing line is marked.
 
-A refused line is marked in the editor, with the reason next to it. The runtime that gives Rust
-Python's rules (`mod py`, about 1,100 to 2,000 lines) is folded away under your own code.
+A refused line is marked in the editor, with the reason next to it. The helpers of plain Rust,
+or the runtime of the exact translation, are folded away under your own code. When a program
+cannot be plain Rust, a note above the code says which line and why.
 
 ## Examples
 
@@ -53,15 +56,14 @@ for word, n in ranked[:5]:
 becomes
 
 ```rust
-let counts: py::Dict<String, i64> = py::Dict::new(Vec::new());
-for item1 in py::split_ws(&text.to_string(), -1).iter() {
-    word = item1;
-    let value2 = py::add(counts.get_or(&word, 0), 1);
-    counts.set(word.clone(), value2);
+let mut counts: HashMap<String, i64> = HashMap::new();
+for word in TEXT.split_whitespace() {
+    *counts.entry(word.to_string()).or_insert(0) += 1;
 }
-let ranked: py::List<(String, i64)> = py::sorted_by_key(counts.items().collect::<Vec<_>>(), false, ...);
-for item4 in ranked.slice(None, Some(5), None).iter() {
-    ...
+let mut ranked = counts.iter().map(|(k, v)| (k.clone(), *v)).collect::<Vec<(String, i64)>>();
+ranked.sort_by_key(|kv| (-kv.1, kv.0.clone()));
+for &(ref word, n) in ranked.iter().take(5) {
+    println!("{word:<8}{} {n}", "#".repeat(n.max(0) as usize));
 }
 ```
 
@@ -86,6 +88,37 @@ src/py2rs/examples/refused.py:3:11: not supported: parameter `prices` needs a ty
 
 The other examples, all in [`src/py2rs/examples`](src/py2rs/examples), cover classes, prime
 sieves, Python's arithmetic and formatting rules, and an overflow that stops cleanly.
+
+## Plain Rust, or the exact runtime
+
+py2rs first tries to write plain Rust: `i64`, `f64`, `String` and `&str`, `Vec<T>` passed as
+`&[T]` or `&mut Vec<T>`, `HashMap`, `HashSet`, tuples, structs with `&self` and `&mut self`
+methods, `+ - *` as they are. Where Python and Rust really differ, it calls a small helper,
+written out at the end of the file, so the code still reads as Rust:
+
+| helper | why Rust's own operator is not enough |
+|---|---|
+| `floor_div`, `py_mod` | `-7 / 2` is `-3` in Rust; Python's `//` and `%` round down (constant positive divisors use `div_euclid` and `rem_euclid`) |
+| `fmt_float` | `println!("{}", 1e16)` prints `10000000000000000`; Python prints `1e+16`, and `0.1` as `0.1` |
+| `fixed` | `{:.2}` gives the same digits as `:.2f`, but prints NaN as `NaN` |
+| `round`, `round_to` | `f64::round` rounds halves away from zero; Python rounds them to even |
+| `div`, `pow_f`, `to_int` | Rust gives `inf` or `NaN` where Python raises an error |
+| `parse_int`, `parse_float` | Python also accepts `1_000`, spaces around the number and digits like `٣` |
+| `index` | Python's `items[-1]` counts from the end |
+| `repr_str`, `Repr` | Python's quotes and escapes when it prints a string inside a list |
+| `sum_floats` | Python's `sum()` of floats carries each rounding error along |
+| `enter` | Python's limit of 1000 nested calls |
+
+Plain Rust is built with overflow checks (`rustc -C overflow-checks=on`), so an `i64` overflow
+stops the program, as it must: Python's ints never overflow. An error stops it with a panic
+(exit code 101) where Python raises.
+
+Some Python has no plain Rust form that keeps Python's results, and then the whole program uses
+the exact runtime instead (`mod py`, about 1,100 to 2,000 lines): two names sharing one list or
+object (`b = a`, then changing `b`), printing a dict or set, looping over a dict without
+`sorted()`, negative string indexes, `for ... else`, some format specs (`+`, `%`). The command
+line and the app say which line made the difference. Upper and lower case come from Rust's
+Unicode tables in plain Rust, which may be a newer Unicode version than your Python's.
 
 ## What it translates
 
@@ -121,15 +154,18 @@ wrapped-around number.
 
 Every claim above is checked by running both languages and comparing:
 
-- [`tests/difftest.py`](tests/difftest.py) runs 41 programs ([`tests/cases`](tests/cases) and the
+- [`tests/difftest.py`](tests/difftest.py) runs 47 programs ([`tests/cases`](tests/cases) and the
   examples) under CPython and as compiled Rust, and requires identical standard output, exit
   code and last error line. Programs that must stop (`# expect: stop`) must print a prefix of
-  Python's output and exit with 3.
+  Python's output and exit with 3. Every program that has a plain Rust form (31 of the 47) is
+  also compiled that way, and must print exactly what Python prints and fail where Python
+  fails.
 - [`tests/fuzz.py`](tests/fuzz.py) generates random programs, 300 statements each, around the
   places where the two languages differ: floor division and modulo of negatives, mixed int/float
   comparisons, float printing, rounding, format specs, parsing, slicing, string methods, `sum` of
   floats. It found and fixed float repr ties, untyped integer literals and the Greek final-sigma
-  rule in `lower()`.
+  rule in `lower()`. With `--clean` it keeps the statements that have a plain Rust form and
+  checks that translation too; that found right shifts past 63 bits and `repr()` of emoji.
 - [`tests/test_refusals.py`](tests/test_refusals.py) checks that each unsupported construct is
   refused at its line with its reason, and the command's exit codes.
   [`tests/test_app.py`](tests/test_app.py) checks that the app's server answers only its own window.
@@ -153,9 +189,10 @@ particular `rustc`.
 
 | command | what it does |
 |---|---|
-| `python -m py2rs prog.py` | prints the Rust translation |
-| `python -m py2rs prog.py -o prog.rs` | writes it to a file; build it with `rustc --edition 2024 -O prog.rs` |
+| `python -m py2rs prog.py` | prints the Rust translation (plain Rust where it can be) |
+| `python -m py2rs prog.py -o prog.rs` | writes it to a file; build it with `rustc --edition 2024 -C overflow-checks=on prog.rs` |
 | `python -m py2rs prog.py --run` | translates, compiles and runs it |
+| `python -m py2rs prog.py --exact` | always uses the exact runtime |
 | `python -m py2rs --app` | opens the app in a window of its own (Edge on Windows) |
 | `python -m py2rs --install-shortcut` | adds the app to the Windows Start Menu |
 
@@ -168,6 +205,7 @@ Tests:
 python -m unittest discover -s tests     # refusals, no Rust needed
 python tests/difftest.py                 # Python vs Rust on every test program
 python tests/fuzz.py --seeds 20          # 20 random programs
+python tests/fuzz.py --clean --seeds 20  # the same, as plain Rust
 ```
 
 The app listens on 127.0.0.1 only and answers only its own window (a per-launch token and a

@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from py2rs import Unsupported, toolchain, translate  # noqa: E402
+from py2rs.clean import translate_clean  # noqa: E402
 
 CASES = ROOT / "tests" / "cases"
 EXAMPLES = ROOT / "src" / "py2rs" / "examples"
@@ -37,6 +38,7 @@ class Outcome:
     name: str
     ok: bool
     detail: str = ""
+    clean: str = ""  # why the plain-Rust translation was not used ("" when it was)
 
 
 def last_line(text: str) -> str:
@@ -70,7 +72,7 @@ def check_source(name: str, source: str, stdin: str, py_path: Path, tc: toolchai
             return Outcome(name, False, f"expected a py2rs stop, got exit {got.code}\n{got.stderr}")
         if not expected.stdout.startswith(got.stdout):
             return Outcome(name, False, diff("stdout before the stop", expected.stdout, got.stdout))
-        return Outcome(name, True)
+        return check_clean(name, source, stdin, expected, tc, d, expect_stop)
     if got.stdout != expected.stdout:
         return Outcome(name, False, diff("stdout", expected.stdout, got.stdout) + "\n" + got.stderr[-2000:])
     if got.code != expected.code:
@@ -79,6 +81,34 @@ def check_source(name: str, source: str, stdin: str, py_path: Path, tc: toolchai
     if expected.code != 0 and last_line(expected.stderr) != last_line(got.stderr):
         return Outcome(name, False, f"error: python {last_line(expected.stderr)!r}\n"
                                     f"         rust   {last_line(got.stderr)!r}")
+    return check_clean(name, source, stdin, expected, tc, d, expect_stop)
+
+
+def check_clean(name: str, source: str, stdin: str, expected: toolchain.Result, tc: toolchain.Toolchain,
+                d: Path, expect_stop: bool) -> Outcome:
+    """The plain-Rust translation must print exactly what Python prints, and
+    fail (panic) exactly where Python fails. It may only stop early (panic
+    where Python goes on) in a case marked `# expect: stop`."""
+    tr = translate_clean(source, name)
+    if not tr.clean:
+        return Outcome(name, True, clean=f"line {tr.line}: {tr.reason}")
+    cd = d / "clean"
+    cd.mkdir(exist_ok=True)
+    try:
+        exe = tc.compile(tr.rust, cd, opt=False, checks=True)
+    except RuntimeError as e:
+        return Outcome(name, False, "plain Rust: " + str(e)[:4000])
+    got = tc.run(exe, stdin, timeout=120)
+    if expected.code == 0 and got.code != 0:
+        if expect_stop and expected.stdout.startswith(got.stdout):
+            return Outcome(name, True)
+        return Outcome(name, False, f"plain Rust failed where Python did not (exit {got.code})\n"
+                                    + diff("stdout", expected.stdout, got.stdout) + "\n" + got.stderr[-1500:])
+    if got.stdout != expected.stdout:
+        return Outcome(name, False, "plain Rust: " + diff("stdout", expected.stdout, got.stdout)
+                       + "\n" + got.stderr[-1500:])
+    if (expected.code != 0) != (got.code != 0):
+        return Outcome(name, False, f"plain Rust exit code {got.code}, python {expected.code}\n{got.stderr[-800:]}")
     return Outcome(name, True)
 
 
@@ -124,7 +154,12 @@ def main() -> int:
         print(("PASS " if o.ok else "FAIL ") + o.name)
     for o in failed:
         print(f"\n--- {o.name}\n{o.detail}")
+    clean = [o for o in outcomes if o.ok and not o.clean]
+    for o in outcomes:
+        if o.ok and o.clean:
+            print(f"runtime  {o.name}: {o.clean}")
     print(f"\n{len(outcomes) - len(failed)} of {len(outcomes)} programs give identical results in Python and Rust")
+    print(f"{len(clean)} of {len(outcomes)} are plain Rust; the others use the exact runtime")
     return 1 if failed else 0
 
 

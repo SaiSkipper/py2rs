@@ -47,7 +47,9 @@ class Toolchain:
         script = " ".join("'" + a.replace("'", "'\\''") + "'" for a in args)
         return ["wsl.exe", "-e", "bash", "-c", script]
 
-    def compile(self, rust_source: str, workdir: Path, opt: bool = True) -> Path:
+    def compile(self, rust_source: str, workdir: Path, opt: bool = True, checks: bool = False) -> Path:
+        """checks: build with overflow checks (the plain-Rust translation relies
+        on them to stop at an i64 overflow, as Python's ints never overflow)."""
         src = workdir / "main.rs"
         exe = workdir / "main"
         src.write_text(rust_source, encoding="utf-8")
@@ -55,6 +57,8 @@ class Toolchain:
         args = [self.rustc, "--edition", "2024", "-o", p(exe), p(src)]
         if opt:
             args.insert(1, "-O")
+        if checks:
+            args[1:1] = ["-C", "overflow-checks=on", "-A", "arithmetic_overflow"]
         r = subprocess.run(self._cmd(args), capture_output=True, text=True, encoding="utf-8", errors="replace",
                            creationflags=_NO_WINDOW)
         if r.returncode != 0:
@@ -96,10 +100,10 @@ def find() -> Toolchain:
                  + (" inside WSL" if sys.platform == "win32" else ""))
 
 
-def compile_and_run(rust_source: str, stdin: str = "", timeout: float = 30) -> Result:
+def compile_and_run(rust_source: str, stdin: str = "", timeout: float = 30, checks: bool = False) -> Result:
     tc = find()
     base = Path(tempfile.gettempdir()) / "py2rs"
     base.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=base) as d:
-        exe = tc.compile(rust_source, Path(d))
+        exe = tc.compile(rust_source, Path(d), checks=checks)
         return tc.run(exe, stdin, timeout)

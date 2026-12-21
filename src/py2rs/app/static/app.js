@@ -8,7 +8,7 @@ const PAD_TOP = 12;
 const el = {
   source: $("source"), pyHi: $("py-highlight"), pyGutter: $("py-gutter"), pyMeta: $("py-meta"),
   rsCode: $("rs-code"), rsGutter: $("rs-gutter"), rsMeta: $("rs-meta"), rsBody: $("rust-body"),
-  refusal: $("refusal"), refusalMessage: $("refusal-message"), refusalWhere: $("refusal-where"),
+  modeNote: $("mode-note"), refusal: $("refusal"), refusalMessage: $("refusal-message"), refusalWhere: $("refusal-where"),
   example: $("example"), run: $("run"), toolchain: $("toolchain"),
   stdin: $("stdin"), stdinBox: $("stdin-box"),
   pyOut: $("py-out"), rsOut: $("rs-out"), pyRunMeta: $("py-run-meta"), rsRunMeta: $("rs-run-meta"),
@@ -16,7 +16,8 @@ const el = {
   copy: $("copy"), save: $("save"),
 };
 
-const state = { rust: "", refusedLine: 0, runtimeOpen: false, translateSeq: 0, running: false, ran: false };
+const state = { rust: "", plain: false, refusedLine: 0, runtimeOpen: false, translateSeq: 0, running: false,
+                ran: false };
 
 async function api(path, body = {}) {
   const r = await fetch(path, {
@@ -161,11 +162,12 @@ async function translateNow() {
   if (seq !== state.translateSeq) return;   // a newer edit is on its way
   el.stdinBox.open = el.stdinBox.open || /\binput\s*\(/.test(source);
   if (res.error) showRefusal(res.error, source);
-  else showRust(res.rust);
+  else showRust(res);
 }
 
 function showRefusal(err, source) {
   state.rust = "";
+  state.plain = false;
   state.refusedLine = err.line || 0;
   el.rsBody.hidden = true;
   el.refusal.hidden = false;
@@ -175,13 +177,7 @@ function showRefusal(err, source) {
   const message = err.kind === "syntax"
     ? `Line ${err.line}: Python syntax error: ${err.message}.`
     : `Line ${err.line}: ${err.message[0].toUpperCase()}${err.message.slice(1)}.`;
-  // `name` in a message is code: show it as code.
-  el.refusalMessage.replaceChildren(...message.split(/`([^`]+)`/).map((part, i) => {
-    if (i % 2 === 0) return part;
-    const c = document.createElement("code");
-    c.textContent = part;
-    return c;
-  }));
+  el.refusalMessage.replaceChildren(...withCode(message));
   const code = source.split("\n")[err.line - 1] ?? "";
   const col = Math.max(1, err.column || 1);
   el.refusalWhere.textContent = err.line ? `${err.line} | ${code}\n${" ".repeat(String(err.line).length)} | ${" ".repeat(col - 1)}^` : "";
@@ -191,10 +187,29 @@ function showRefusal(err, source) {
 }
 
 const RUNTIME_MARK = "\n#[allow(dead_code, unused_imports)]\nmod py {";
+const HELPERS_MARK = "\n// Helpers: the places where Python and Rust behave differently.\n";
 
-function showRust(rust) {
-  state.rust = rust;
+// `name` in a message is code: show it as code.
+function withCode(message) {
+  return message.split(/`([^`]+)`/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const c = document.createElement("code");
+    c.textContent = part;
+    return c;
+  });
+}
+
+function showRust(res) {
+  state.rust = res.rust;
+  state.plain = res.plain;
   state.refusedLine = 0;
+  el.modeNote.hidden = res.plain;
+  if (!res.plain) {
+    const why = res.why;
+    el.modeNote.replaceChildren(...withCode(
+      `Line ${why.line}: ${why.reason[0].toUpperCase()}${why.reason.slice(1)}. ` +
+      "So this program uses the exact runtime (mod py) instead of plain Rust."));
+  }
   el.refusal.hidden = true;
   el.rsBody.hidden = false;
   el.copy.disabled = el.save.disabled = false;
@@ -206,22 +221,29 @@ function showRust(rust) {
 
 function paintRust() {
   const rust = state.rust;
-  const cut = rust.indexOf(RUNTIME_MARK);
+  const helpers = state.plain;
+  const cut = rust.indexOf(helpers ? HELPERS_MARK : RUNTIME_MARK);
   const mine = (cut < 0 ? rust : rust.slice(0, cut)).replace(/\n+$/, "");
   const runtime = cut < 0 ? "" : rust.slice(cut + 1).replace(/\n+$/, "");
   const mineLines = mine.split("\n").length;
   const runtimeLines = runtime ? runtime.split("\n").length : 0;
+  const n = runtimeLines.toLocaleString("en");
 
-  el.rsMeta.textContent = runtime
-    ? `${mineLines} lines for your program, ${runtimeLines.toLocaleString("en")} lines of runtime`
-    : `${mineLines} lines`;
+  if (helpers) {
+    el.rsMeta.textContent = runtime ? `Plain Rust: ${mineLines} lines, and ${n} lines of helpers`
+                                    : `Plain Rust: ${mineLines} lines`;
+  } else {
+    el.rsMeta.textContent = `${mineLines} lines for your program, ${n} lines of runtime`;
+  }
 
   let html = highlight(mine, RS) + "\n";
   let gutter = numbers(1, mineLines);
   if (runtime) {
-    const label = state.runtimeOpen
-      ? "Hide the runtime (mod py)"
-      : `mod py { ... }  The runtime that gives Rust Python's rules: ${runtimeLines.toLocaleString("en")} lines. Show it`;
+    const label = helpers
+      ? (state.runtimeOpen ? "Hide the helpers"
+                           : `// Helpers for the places where Python and Rust differ: ${n} lines. Show them`)
+      : (state.runtimeOpen ? "Hide the runtime (mod py)"
+                           : `mod py { ... }  The runtime that gives Rust Python's rules: ${n} lines. Show it`);
     html += `<button type="button" class="fold" id="fold" aria-expanded="${state.runtimeOpen}">${esc(label)}</button>`;
     gutter += "\n";
     if (state.runtimeOpen) {
@@ -311,7 +333,10 @@ async function run() {
   const mark = res.verdict === "different" ? firstDifference(py.stdout, rs.stdout) : -1;
   renderOutput(el.pyOut, py, mark);
   renderOutput(el.rsOut, rs, mark, res.verdict === "stopped" ? "stop" : "err");
-  if (res.verdict === "same") setVerdict("same", "Same", "output, error and exit code");
+  const bothFailed = py.code !== 0 && rs.code !== 0;
+  if (res.verdict === "same") {
+    setVerdict("same", "Same", bothFailed ? "output, and both stopped with an error" : "output, error and exit code");
+  }
   else if (res.verdict === "stopped") setVerdict("stopped", "Stopped", "Rust stopped where it could not give Python's answer");
   else setVerdict("different", "Different", "a py2rs bug: the first difference is marked");
 }

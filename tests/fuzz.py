@@ -6,7 +6,11 @@ true division of big ints, exact int/float comparison, float printing and
 rounding, number parsing, string slicing and Unicode string methods. The
 program runs in Python and as translated Rust; every printed line must match.
 
-Run:  python tests/fuzz.py [--seeds 20] [--start 0] [--lines 300]
+With --clean, only the lines that have a plain-Rust translation are kept
+(each line stands alone, so this is decided line by line), and the program
+must then come out as plain Rust and match Python too.
+
+Run:  python tests/fuzz.py [--seeds 20] [--start 0] [--lines 300] [--clean]
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import difftest  # noqa: E402
 
 from py2rs import toolchain  # noqa: E402
+from py2rs.clean import translate_clean  # noqa: E402
 
 I64 = (-(2 ** 63), 2 ** 63 - 1)
 OPS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv,
@@ -235,21 +240,38 @@ def program(seed: int, lines: int) -> str:
     return "\n".join(out) + "\n"
 
 
+def plain_lines(src: str) -> tuple[str, int]:
+    """The program with only the lines that translate to plain Rust, and
+    how many lines were dropped."""
+    lines = src.splitlines()
+    kept = [lines[0]] + [line for line in lines[1:] if translate_clean(line + "\n", "line.py").clean]
+    return "\n".join(kept) + "\n", len(lines) - len(kept)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--start", type=int, default=0)
     ap.add_argument("--lines", type=int, default=300)
     ap.add_argument("-j", type=int, default=os.cpu_count() or 4)
+    ap.add_argument("--clean", action="store_true", help="test the plain-Rust translation on its own subset")
     args = ap.parse_args()
     tc = toolchain.find()
     work = Path(tempfile.mkdtemp(prefix="py2rs-fuzz-"))
 
+    dropped = []
+
     def one(seed: int) -> difftest.Outcome:
         src = program(seed, args.lines)
+        if args.clean:
+            src, n = plain_lines(src)
+            dropped.append(n)
         path = work / f"fuzz_{seed}.py"
         path.write_text(src, encoding="utf-8")
-        return difftest.check_source(path.name, src, "", path, tc, work)
+        o = difftest.check_source(path.name, src, "", path, tc, work)
+        if args.clean and o.ok and o.clean:
+            return difftest.Outcome(o.name, False, "not plain Rust as a whole: " + o.clean)
+        return o
 
     seeds = range(args.start, args.start + args.seeds)
     with concurrent.futures.ThreadPoolExecutor(args.j) as pool:
@@ -257,9 +279,9 @@ def main() -> int:
     failed = [o for o in outcomes if not o.ok]
     for o in failed:
         print(f"--- {o.name} (kept in {work})\n{o.detail}\n")
-    total = args.seeds * args.lines
+    total = args.seeds * args.lines - sum(dropped)
     print(f"{len(outcomes) - len(failed)} of {len(outcomes)} random programs match "
-          f"({total} random statements)")
+          f"({total} random statements{', as plain Rust' if args.clean else ''})")
     return 1 if failed else 0
 
 

@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .. import __version__, toolchain
 from ..errors import Unsupported
-from ..translator import translate
+from ..clean import translate_clean
 
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
@@ -34,7 +34,7 @@ RUN_TIMEOUT = 15.0
 IDLE_LIMIT = 150.0  # seconds without a heartbeat (browsers slow timers in hidden windows)
 BYE_GRACE = 4.0  # a reload says goodbye and then pings again
 
-EXAMPLE_ORDER = ["python_semantics", "word_count", "bank", "primes", "overflow", "refused"]
+EXAMPLE_ORDER = ["word_count", "bank", "primes", "python_semantics", "overflow", "refused"]
 EXAMPLE_TITLES = {
     "python_semantics": "Python's own rules",
     "word_count": "Word count",
@@ -57,14 +57,15 @@ def examples() -> list[dict[str, str]]:
 
 def do_translate(source: str) -> dict:
     try:
-        rust = translate(source, "program.py")
+        tr = translate_clean(source, "program.py")
     except SyntaxError as e:
         return {"error": {"kind": "syntax", "line": e.lineno or 0, "column": e.offset or 0,
                           "message": e.msg, "text": f"program.py:{e.lineno}: Python syntax error: {e.msg}"}}
     except Unsupported as e:
         return {"error": {"kind": "unsupported", "line": e.line, "column": e.column(source),
                           "message": e.message, "text": e.render(source, "program.py")}}
-    return {"rust": rust}
+    why = None if tr.clean else {"line": tr.line, "reason": tr.reason}
+    return {"rust": tr.rust, "plain": tr.clean, "why": why}
 
 
 def run_python(source: str, stdin: str) -> dict:
@@ -97,7 +98,7 @@ def _find_toolchain() -> toolchain.Toolchain:
         return _toolchain
 
 
-def run_rust(rust: str, stdin: str) -> dict:
+def run_rust(rust: str, stdin: str, checks: bool = False) -> dict:
     try:
         tc = _find_toolchain()
     except toolchain.NoRust as e:
@@ -105,7 +106,7 @@ def run_rust(rust: str, stdin: str) -> dict:
     with tempfile.TemporaryDirectory(prefix="py2rs-") as d:
         start = time.perf_counter()
         try:
-            exe = tc.compile(rust, Path(d), opt=False)
+            exe = tc.compile(rust, Path(d), opt=False, checks=checks)
         except RuntimeError as e:
             return {"error": str(e)}
         compile_ms = round((time.perf_counter() - start) * 1000)
@@ -116,8 +117,19 @@ def run_rust(rust: str, stdin: str) -> dict:
             return {"stdout": "", "stderr": f"stopped after {RUN_TIMEOUT:.0f} seconds", "code": None,
                     "ms": round(RUN_TIMEOUT * 1000), "compile_ms": compile_ms}
         ms = round((time.perf_counter() - start) * 1000)
-    return {"stdout": r.stdout, "stderr": _last_line(r.stderr), "code": r.code, "ms": ms,
+    return {"stdout": r.stdout, "stderr": _rust_error(r.stderr), "code": r.code, "ms": ms,
             "compile_ms": compile_ms}
+
+
+def _rust_error(stderr: str) -> str:
+    """A panic prints `thread 'main' panicked at main.rs:4:5:`, the message,
+    and a note about backtraces: keep the message."""
+    lines = stderr.strip().splitlines()
+    for i, line in enumerate(lines):
+        if "panicked at" in line:
+            msg = [ln for ln in lines[i + 1:] if not ln.startswith("note: run with `RUST_BACKTRACE")]
+            return " ".join(ln.strip() for ln in msg if ln.strip()) or line
+    return _last_line(stderr)
 
 
 def _last_line(stderr: str) -> str:
@@ -133,11 +145,14 @@ def do_run(source: str, stdin: str) -> dict:
     out: dict = {}
     t = threading.Thread(target=lambda: out.__setitem__("python", run_python(source, stdin)))
     t.start()
-    out["rust"] = run_rust(translated["rust"], stdin)
+    plain = translated["plain"]
+    out["rust"] = run_rust(translated["rust"], stdin, checks=plain)
     t.join()
     py, rs = out["python"], out["rust"]
     if "error" in rs:
         verdict = "no-rust"
+    elif plain:
+        verdict = plain_verdict(py, rs)
     elif rs.get("code") == 3 and rs["stderr"].startswith("py2rs: stopped"):
         verdict = "stopped" if py["stdout"].startswith(rs["stdout"]) else "different"
     elif (py["stdout"], py["code"], py["stderr"]) == (rs["stdout"], rs["code"], rs["stderr"]):
@@ -145,6 +160,17 @@ def do_run(source: str, stdin: str) -> dict:
     else:
         verdict = "different"
     return {"python": py, "rust": rs, "verdict": verdict}
+
+
+def plain_verdict(py: dict, rs: dict) -> str:
+    """Plain Rust stops with a panic (exit code 101) where Python raises an
+    error, and where an int would need more than 64 bits."""
+    if py["stdout"] == rs["stdout"] and (py["code"] == 0) == (rs["code"] == 0):
+        return "same"
+    overflow = "with overflow" in rs["stderr"] or rs["stderr"].startswith("py2rs: stopped")
+    if py["code"] == 0 and rs["code"] != 0 and overflow and py["stdout"].startswith(rs["stdout"]):
+        return "stopped"
+    return "different"
 
 
 class App:
