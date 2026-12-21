@@ -16,12 +16,6 @@
     <span class="wordmark">py2rs</span>
     <span class="version">{{VERSION}}</span>
   </div>
-  <label class="examples">
-    <span>Example</span>
-    <select id="example" aria-label="Load an example program">
-      <option value="">Your own code</option>
-    </select>
-  </label>
   <div class="actions">
     <span id="toolchain" class="toolchain" aria-live="polite"></span>
     <button id="run" class="run" type="button" title="Run the Python program and the Rust translation (Ctrl+Enter)">
@@ -29,6 +23,12 @@
     </button>
   </div>
 </header>
+
+<nav class="shelf" aria-labelledby="shelf-title">
+  <h2 id="shelf-title">Examples</h2>
+  <ul id="examples"></ul>
+  <p class="own" id="own-code" hidden>Your own code</p>
+</nav>
 
 <main class="desk">
   <section class="pane python" aria-labelledby="py-title">

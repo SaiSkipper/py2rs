@@ -43,6 +43,14 @@ EXAMPLE_TITLES = {
     "overflow": "Overflow stops cleanly",
     "refused": "A refusal",
 }
+EXAMPLE_NOTES = {
+    "word_count": "A dict of counts becomes a HashMap.",
+    "bank": "A class becomes a struct with methods.",
+    "primes": "Small helpers where the two languages differ.",
+    "python_semantics": "Rounding, floor division, characters and shared lists. Uses the exact runtime.",
+    "overflow": "A number outgrows 64 bits and Rust stops with a message.",
+    "refused": "Something py2rs does not translate, and why.",
+}
 
 
 def examples() -> list[dict[str, str]]:
@@ -50,7 +58,7 @@ def examples() -> list[dict[str, str]]:
     for name in EXAMPLE_ORDER:
         path = EXAMPLES / f"{name}.py"
         if path.exists():
-            out.append({"name": name, "title": EXAMPLE_TITLES[name],
+            out.append({"name": name, "title": EXAMPLE_TITLES[name], "note": EXAMPLE_NOTES[name],
                         "source": path.read_text(encoding="utf-8")})
     return out
 

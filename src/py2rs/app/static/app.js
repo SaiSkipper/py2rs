@@ -9,7 +9,7 @@ const el = {
   source: $("source"), pyHi: $("py-highlight"), pyGutter: $("py-gutter"), pyMeta: $("py-meta"),
   rsCode: $("rs-code"), rsGutter: $("rs-gutter"), rsMeta: $("rs-meta"), rsBody: $("rust-body"),
   modeNote: $("mode-note"), refusal: $("refusal"), refusalMessage: $("refusal-message"), refusalWhere: $("refusal-where"),
-  example: $("example"), run: $("run"), toolchain: $("toolchain"),
+  examples: $("examples"), ownCode: $("own-code"), run: $("run"), toolchain: $("toolchain"),
   stdin: $("stdin"), stdinBox: $("stdin-box"),
   pyOut: $("py-out"), rsOut: $("rs-out"), pyRunMeta: $("py-run-meta"), rsRunMeta: $("rs-run-meta"),
   verdict: $("verdict"), verdictWord: $("verdict-word"), verdictNote: $("verdict-note"),
@@ -343,17 +343,37 @@ async function run() {
 
 /* ------------------------------------------------------------ wiring */
 
+let shown = null;  // the example in the editor, or null once the code is the person's own
+
+function markExample(ex) {
+  shown = ex;
+  for (const b of el.examples.querySelectorAll("button")) b.setAttribute("aria-current", String(b.dataset.name === ex?.name));
+  el.ownCode.hidden = Boolean(ex);
+}
+
 async function loadExamples() {
   const { examples } = await api("/api/examples");
   for (const ex of examples) {
-    const o = document.createElement("option");
-    o.value = ex.name;
-    o.textContent = ex.title;
-    o.dataset.source = ex.source;
-    el.example.append(o);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.name = ex.name;
+    const title = document.createElement("strong");
+    title.textContent = ex.title;
+    const note = document.createElement("span");
+    note.textContent = ex.note;
+    b.append(title, note);
+    b.addEventListener("click", () => {
+      markExample(ex);
+      setSource(ex.source);
+      el.source.setSelectionRange(0, 0);
+      el.source.focus({ preventScroll: true });
+    });
+    const li = document.createElement("li");
+    li.append(b);
+    el.examples.append(li);
   }
   if (examples.length) {
-    el.example.value = examples[0].name;
+    markExample(examples[0]);
     await setSource(examples[0].source);
   }
   // Opening the app at #run runs the first example at once (used for the README picture).
@@ -388,8 +408,7 @@ async function heartbeat() {
 }
 
 el.source.addEventListener("input", () => {
-  el.example.value = el.example.value && el.example.selectedOptions[0]?.dataset.source === el.source.value
-    ? el.example.value : "";
+  if (shown && shown.source !== el.source.value) markExample(null);
   paintPython();
   resetRun();
   scheduleTranslate();
@@ -399,10 +418,6 @@ el.source.addEventListener("keydown", onKey);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target !== el.source) { e.preventDefault(); run(); }
 });
-el.example.addEventListener("change", () => {
-  const o = el.example.selectedOptions[0];
-  if (o?.dataset.source) setSource(o.dataset.source);
-});
 el.run.addEventListener("click", run);
 el.copy.addEventListener("click", async () => {
   await navigator.clipboard.writeText(state.rust);
@@ -410,7 +425,7 @@ el.copy.addEventListener("click", async () => {
   setTimeout(() => { el.copy.textContent = "Copy"; }, 1400);
 });
 el.save.addEventListener("click", async () => {
-  const name = (el.example.value || "program") + ".rs";
+  const name = (shown?.name || "program") + ".rs";
   if (window.showSaveFilePicker) {
     try {
       const handle = await showSaveFilePicker({ suggestedName: name, types: [{ description: "Rust source", accept: { "text/plain": [".rs"] } }] });

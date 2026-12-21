@@ -26,9 +26,11 @@ body {
   color: var(--ink);
   font: 14px/1.45 var(--ui);
   display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   overflow: hidden;
 }
+.bar { grid-column: 1 / -1; }
 h2, h3 { margin: 0; font-weight: 600; }
 button, select, summary { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--oxide); outline-offset: 2px; }
@@ -51,14 +53,38 @@ button, select, summary { font: inherit; color: inherit; }
 }
 .version { color: var(--slate); font-size: 12px; align-self: flex-end; padding-bottom: 2px; }
 
-.examples { display: flex; align-items: center; gap: 8px; color: var(--slate); }
-.examples select {
+/* ---------------------------------------------------------------- examples */
+.shelf {
+  padding: 4px 0 18px 18px;
+  overflow: auto;
+  min-height: 0;
+}
+.shelf h2 { font-size: 15px; padding: 9px 0 8px 12px; }
+.shelf ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.shelf button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  padding: 8px 12px 9px;
+  cursor: pointer;
+}
+.shelf button strong { display: block; font-weight: 600; }
+.shelf button span { display: block; color: var(--slate); font-size: 12.5px; line-height: 1.35; margin-top: 1px; }
+.shelf button:hover { background: rgba(246, 248, 248, 0.6); }
+.shelf button[aria-current="true"] {
   background: var(--sheet);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  padding: 5px 28px 5px 10px;
-  color: var(--ink);
-  min-width: 220px;
+  box-shadow: inset 3px 0 var(--oxide);
+}
+.shelf .own {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: 5px;
+  background: var(--sheet);
+  box-shadow: inset 3px 0 #8fa3b1;
+  font-weight: 600;
 }
 
 .actions { margin-left: auto; display: flex; align-items: center; gap: 16px; }
@@ -119,7 +145,7 @@ button, select, summary { font: inherit; color: inherit; }
 }
 .pane-head h2, .out-head h2 { font-size: 15px; }
 .meta { color: var(--slate); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tools { margin-left: auto; display: flex; gap: 4px; }
+.tools { margin-left: auto; display: flex; gap: 4px; flex: none; white-space: nowrap; }
 .ghost {
   background: none;
   border: 1px solid transparent;
@@ -365,5 +391,8 @@ button, select, summary { font: inherit; color: inherit; }
   .desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: 420px 420px auto; }
   .outputs { grid-template-columns: minmax(0, 1fr); }
   .out { min-height: 160px; }
-  .examples select { min-width: 0; }
+  body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
+  .shelf { padding: 0 18px 8px; overflow: visible; }
+  .shelf ul { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; }
+  .shelf button span { display: none; }
 }
