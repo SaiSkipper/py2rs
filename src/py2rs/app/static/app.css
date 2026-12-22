@@ -508,6 +508,7 @@ button, select, summary { font: inherit; color: inherit; }
 @keyframes turn { to { transform: rotate(360deg); } }
 
 .verdict[data-state="same"] .seal,
+.verdict[data-state="linux"] .seal,
 .verdict[data-state="different"] .seal,
 .verdict[data-state="stopped"] .seal {
   border: 3px solid var(--c);
@@ -515,10 +516,12 @@ button, select, summary { font: inherit; color: inherit; }
   animation: stamp 0.42s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
 .verdict[data-state="same"] .seal::after,
+.verdict[data-state="linux"] .seal::after,
 .verdict[data-state="different"] .seal::after,
 .verdict[data-state="stopped"] .seal::after { border-color: var(--c); }
 .verdict[data-state="same"] .seal { --c: var(--patina); --w: var(--patina-wash); transform: rotate(-6deg); }
 .verdict[data-state="different"] .seal { --c: var(--oxide); --w: var(--oxide-wash); transform: rotate(4deg); }
+.verdict[data-state="linux"] .seal { --c: var(--ochre); --w: var(--ochre-wash); transform: rotate(-6deg); }
 .verdict[data-state="stopped"] .seal { --c: var(--ochre); --w: var(--ochre-wash); transform: rotate(-3deg); }
 .verdict[data-state="norust"] .seal { --c: var(--oxide); }
 .verdict[data-state="unfinished"] .seal { --c: var(--slate); border: 3px dashed var(--slate); }

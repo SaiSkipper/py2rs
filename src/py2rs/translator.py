@@ -163,6 +163,7 @@ class Translator:
         self.math_alias: str | None = None
         self.from_math: dict[str, str] = {}
         self.dataclass_names: set[str] = set()
+        self.field_names: set[str] = set()  # what dataclasses.field is called here
         self.rust_names: dict[str, str] = {}
         self.used_idents: set[str] = set()
         self.tmp_counter = 0
@@ -171,6 +172,7 @@ class Translator:
         self.uses_classes = False
         self.current: ast.AST | None = None
         self.module_names: set[str] = set()
+        self.rebound: set[str] = set()  # names the module's own code assigns
         # The type of every expression and bound name, for the clean emitter.
         self.types: dict[ast.AST, Type] = {}
 
@@ -351,6 +353,7 @@ class Translator:
         for stmt in body:
             if isinstance(stmt, ast.ClassDef):
                 self.classes[stmt.name] = ClassInfo(stmt.name, self.class_ident(stmt.name), stmt, False)
+        self.rebound = set(bindings(executable))
         for stmt in body:
             if isinstance(stmt, ast.ClassDef):
                 self.scan_class(stmt)
@@ -416,6 +419,8 @@ class Translator:
                                     "other math functions can differ in the last bit between C libraries")
             elif mod == "dataclasses" and a.name == "dataclass":
                 self.dataclass_names.add(local)
+            elif mod == "dataclasses" and a.name == "field":
+                self.field_names.add(local)
             elif mod == "typing" and (a.name in TYPING_NAMES or a.name in ("Optional", "Any")):
                 pass
             elif mod == "__future__":
@@ -480,9 +485,7 @@ class Translator:
                                     "set instance attributes in __init__")
                 info.fields[stmt.target.id] = self.parse_type(stmt.annotation)
                 if stmt.value is not None:
-                    if not self.is_literal(stmt.value):
-                        self.fail(stmt.value, "dataclass defaults must be int, float, str or bool literals")
-                    info.defaults[stmt.target.id] = stmt.value
+                    info.defaults[stmt.target.id] = self.field_default(stmt.value, info.fields[stmt.target.id])
                 elif info.defaults:
                     self.fail(stmt, "a dataclass field without a default cannot follow one with a default")
             elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
@@ -503,6 +506,37 @@ class Translator:
         for f in info.fields:
             if f in info.methods or f"set_{f}" in info.methods:
                 self.fail(node, f"field `{f}` clashes with a method name")
+
+    def field_default(self, node: ast.expr, t: Type) -> ast.expr:
+        """The default of a dataclass field: a literal, or a new empty container for
+        `field(default_factory=list)`."""
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in self.field_names:
+            kw = {k.arg: k.value for k in node.keywords}
+            if node.args or len(kw) != 1 or not set(kw) <= {"default", "default_factory"}:
+                self.fail(node, "field() is only supported with default= or default_factory=, and nothing else")
+            if "default_factory" in kw:
+                f = kw["default_factory"]
+                made = {"list": (ListT, ast.List([], ast.Load())), "dict": (DictT, ast.Dict([], [])),
+                        "set": (SetT, ast.Set([]))}.get(f.id if isinstance(f, ast.Name) else "")
+                if made is None or f.id in self.classes or f.id in self.functions or f.id in self.rebound:
+                    self.fail(f, "default_factory must be list, dict or set")
+                if not isinstance(t, made[0]):
+                    self.fail(f, f"this field is {t}, but default_factory makes a {f.id}")
+                return ast.copy_location(made[1], f)
+            node = kw["default"]
+        if not self.is_literal(node):
+            self.fail(node, "dataclass defaults must be int, float, str or bool literals, "
+                            "or field(default_factory=list), dict or set")
+        self.check_default(node, t)
+        return node
+
+    def check_default(self, node: ast.expr, t: Type) -> None:
+        got = {int: INT, float: FLOAT, str: STR, bool: BOOL}[type(self.literal_value(node))]
+        if got != t:
+            hint = ""
+            if (got, t) == (INT, FLOAT):
+                hint = f" (Python would keep the int; write {self.literal_value(node)}.0)"
+            self.fail(node, f"the default is {got} where {t} is declared{hint}")
 
     def scan_init_fields(self, info: ClassInfo, init: ast.FunctionDef) -> None:
         params = {a.arg: a.annotation for a in init.args.args[1:]}
@@ -566,6 +600,8 @@ class Translator:
             if d is not None and not self.is_literal(d):
                 self.fail(d, "default values must be int, float, str or bool literals "
                              "(a mutable default like [] is shared between calls in Python)")
+            if d is not None:
+                self.check_default(d, t)
             params.append(Param(arg.arg, t, d))
         if node.returns is None and node.name != "__init__":
             self.fail(node, f"function `{node.name}` needs a return annotation (use -> None if it returns nothing)")
@@ -829,6 +865,8 @@ class Translator:
             out.append("    fn repr(&self) -> String {")
             if has_repr:
                 out.append("        self.dunder_repr()")
+            elif not self.printable(info.type):
+                out.append(f'        py::stop("repr() of {info.name}: it holds a value that is not printed")')
             elif info.dataclass:
                 out.append("        let id = Rc::as_ptr(&self.0) as *const u8 as usize;")
                 out.append("        if !py::repr_enter(id) {")
@@ -934,7 +972,7 @@ class Translator:
             self.emit(f"let _ = {ex.code};")
 
     def s_Assert(self, s: ast.Assert) -> None:
-        cond = self.truth(self.expr(s.test))
+        cond = self.condition(s.test).code
         if s.msg is None:
             msg = '""'
         else:
@@ -1031,7 +1069,7 @@ class Translator:
         states = []
         for i, (test, body) in enumerate(branches):
             self.assigned = set(before)
-            cond = self.truth(self.expr(test))
+            cond = self.condition(test).code
             self.emit(f"{'if' if i == 0 else '} else if'} {cond} {{")
             self.indent += 1
             self.block(body)
@@ -1076,7 +1114,7 @@ class Translator:
         if forever:
             self.emit("loop {")
         else:
-            cond = self.truth(self.expr(s.test))
+            cond = self.condition(s.test).code
             self.emit(f"while {cond} {{")
         loop = Loop(flag, forever)
         self.scope.loops.append(loop)
@@ -1463,7 +1501,7 @@ class Translator:
             self.indent += 1
             loops += 1
             for cond in gen.ifs:
-                c = self.truth(self.expr(cond))
+                c = self.condition(cond).code
                 self.emit(f"if {c} {{")
                 self.indent += 1
                 loops += 1
@@ -1729,7 +1767,7 @@ class Translator:
 
     def e_IfExp(self, node: ast.IfExp, expect=None) -> Ex:
         expect = expect or self.peek_type([node.body, node.orelse])
-        cond = self.truth(self.expr(node.test))
+        cond = self.condition(node.test).code
         before = self.assigned
         a = self.expr(node.body, expect=expect)
         self.assigned = before
@@ -1838,7 +1876,19 @@ class Translator:
             self.need_unicode("printable")
         return f"{ex.paren}.repr()"
 
-    def check_printable(self, t: Type, node, repr_: bool = False) -> None:
+    def printable(self, t: Type) -> bool:
+        saved = set(self.unicode)
+        try:
+            self.check_printable(t, None, repr_=True)
+        except Unsupported:
+            return False
+        finally:
+            self.unicode = saved
+        return True
+
+    def check_printable(self, t: Type, node, repr_: bool = False, seen: tuple = ()) -> None:
+        if t == STR and repr_:
+            self.need_unicode("printable")
         if isinstance(t, SetT):
             self.fail(getattr(node, "node", None),
                       "printing a set shows CPython's internal order; print sorted(...) instead")
@@ -1852,9 +1902,12 @@ class Translator:
             if not ok:
                 self.fail(None, f"printing a {t.name} shows its memory address in Python; "
                                 "define __repr__ or __str__, or make it a @dataclass")
+            if "__repr__" not in info.methods and (repr_ or "__str__" not in info.methods) and t.name not in seen:
+                for f in info.fields.values():
+                    self.check_printable(f, node, True, (*seen, t.name))
         for sub in self.subtypes(t):
             if sub is not t:
-                self.check_printable(sub, node, repr_=True)
+                self.check_printable(sub, node, True, seen)
         if t == STR or any(s == STR for s in self.subtypes(t)):
             self.need_unicode("printable")
         if isinstance(t, ListT):
@@ -1887,6 +1940,26 @@ class Translator:
             return f"{ex.paren}.truth()"
         self.fail(None, f"a {t} cannot be used as a condition")
 
+    def condition(self, node: ast.expr) -> Ex:
+        """The expression where only its truth matters: in `if`, `while`, `not`, `assert`...
+        There `line and n > 3` may mix types, because the operand it returns is not used."""
+        if isinstance(node, ast.BoolOp):
+            saved = self.current
+            self.current = node
+            parts = [self.condition(v) for v in node.values]
+            self.current = saved
+            self.types[node] = BOOL
+            sym = " && " if isinstance(node.op, ast.And) else " || "
+            return Ex(sym.join(p.paren for p in parts), BOOL, atom=False)
+        x = self.expr(node)
+        if x.type == BOOL:
+            return x
+        saved = self.current
+        self.current = node
+        code = self.truth(x)
+        self.current = saved
+        return Ex(code, BOOL, atom=False)
+
     def wrap(self, code: str) -> str:
         return code if code.replace("_", "").replace(".", "").isalnum() else f"({code})"
 
@@ -1906,10 +1979,10 @@ class Translator:
                     self.fail(node, "this int does not fit in 64 bits (py2rs uses i64)")
                 return Ex(str(v), INT, atom=False, lit=True)
             return self.float_ex(v)
-        x = self.expr(node.operand)
         op = node.op
         if isinstance(op, ast.Not):
-            return Ex(f"!{self.wrap(self.truth(x))}", BOOL, atom=False)
+            return Ex(f"!{self.wrap(self.condition(node.operand).code)}", BOOL, atom=False)
+        x = self.expr(node.operand)
         if x.type == INT:
             if isinstance(op, ast.USub):
                 return Ex(f"py::neg({x.code})", INT)
@@ -2357,7 +2430,7 @@ class Translator:
                 else:
                     result.append(None)
             elif p.default is not None:
-                result.append(self.expr(p.default).own)
+                result.append(self.expr(p.default, expect=p.type).own)
             else:
                 self.fail(node, f"{what} is missing the argument `{p.name}` (Python raises TypeError)")
         if not in_order and None in result:
@@ -2840,8 +2913,9 @@ class Translator:
         return Ex(self.repr_of(x), STR)
 
     def b_bool(self, node, expect) -> Ex:
-        x = self.one_arg(node, "bool")
-        return Ex(self.truth(x), BOOL, atom=False)
+        if len(node.args) != 1 or node.keywords:
+            self.one_arg(node, "bool")
+        return self.condition(node.args[0])
 
     def b_abs(self, node, expect) -> Ex:
         x = self.one_arg(node, "abs")
@@ -3022,24 +3096,37 @@ class Translator:
 
     def min_max(self, name: str, node: ast.Call) -> Ex:
         kw = {k.arg: k.value for k in node.keywords}
-        if set(kw) - {"key"}:
-            self.fail(node, f"{name}() with default= is not supported")
+        if set(kw) - {"key", "default"}:
+            self.fail(node, f"{name}() takes only key= and default=")
         if not node.args:
             self.fail(node, f"{name}() needs arguments")
+        if "default" in kw and len(node.args) > 1:
+            self.fail(kw["default"], f"{name}() of several values takes no default= (Python raises TypeError)")
         if len(node.args) == 1:
             items = self.collect(node.args[0], node, allow_unordered=True)
             t = items.type.item
+            fn_end, last = "", ""
+            if "default" in kw:
+                d = kw["default"]
+                if isinstance(node.args[0], ast.GeneratorExp) and not self.is_literal(d) \
+                        and not isinstance(d, ast.Name):
+                    self.fail(d, "Python works out this default before the items of the generator; "
+                                 "give it a name first")
+                dx = self.expr(d, expect=t)
+                if dx.type != t:
+                    self.fail(d, f"default= is {dx.type} but the items are {t}")
+                fn_end, last = "_or", f", {dx.own}"
             if "key" in kw:
                 if items.unordered:
                     self.fail(node, f"{name}() of a set with key= picks among ties by CPython's internal set order")
                 key_fn, key_t = self.key_function(kw["key"], t)
                 if not orderable(key_t):
                     self.fail(kw["key"], f"comparing {key_t} values is not supported")
-                return Ex(f"py::max_by({items.code}, \"{name}\", {key_fn})", t)
+                return Ex(f"py::max_by{fn_end}({items.code}, \"{name}\", {key_fn}{last})", t)
             if not orderable(t):
                 self.fail(node, f"{name}() of {t} values is not supported")
             self.need_for_type(t)
-            return Ex(f"py::max_of({items.code}, \"{name}\")", t)
+            return Ex(f"py::max_of{fn_end}({items.code}, \"{name}\"{last})", t)
         exs = [self.expr(a) for a in node.args]
         t = exs[0].type
         for a, e in zip(node.args, exs):
@@ -3097,11 +3184,11 @@ class Translator:
             self.indent += 1
             loops += 1
             for cond in gen.ifs:
-                c = self.truth(self.expr(cond))
+                c = self.condition(cond).code
                 self.emit(f"if {c} {{")
                 self.indent += 1
                 loops += 1
-        e = self.truth(self.expr(node.elt))
+        e = self.condition(node.elt).code
         if name == "any":
             self.emit(f"if {e} {{")
             self.emit("    break 'scan true;")

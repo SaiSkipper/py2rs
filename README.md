@@ -34,6 +34,9 @@ Python and compiles and runs the Rust, then stamps the result:
   same error message and exit code too).
 - **Stopped**: the Rust program stopped where 64-bit numbers are not enough, after printing
   everything Python printed up to that point.
+  A few float powers (`112958.5 ** 3.0`) end in another digit on Windows than on Linux, because
+  Python takes them from the system's C library. When Rust runs in WSL and gives what Python
+  gives there, the window says so.
 - **Different**: a py2rs bug. The first differing line is marked.
 - **Unfinished**: a program ran for 15 seconds or printed 4 MB, and was stopped, so there is
   nothing whole to compare.
@@ -138,9 +141,9 @@ Unicode tables in plain Rust, which may be a newer Unicode version than your Pyt
 |---|---|
 | values | `int` (64-bit, checked), `float`, `bool`, `str`, `list[T]`, `dict[K, V]`, `set[T]`, `tuple[...]`, and your own classes |
 | functions | parameters and returns annotated; recursion (Python's limit of 1000 frames); default values; keyword arguments |
-| classes | `@dataclass` or a plain `__init__`; methods; `__repr__`, `__str__`, `__eq__`; shared like Python objects |
+| classes | `@dataclass` (with `field(default_factory=list)`, `dict` or `set`) or a plain `__init__`; methods; `__repr__`, `__str__`, `__eq__`; shared like Python objects |
 | statements | `if`/`elif`/`else`, `while`, `for` over ranges, lists, strings, dicts, `enumerate`, `zip`; `break`/`continue`/loop `else`; `assert`; `raise` of built-in exceptions; module constants |
-| expressions | all arithmetic and comparison operators with Python's rules, chained comparisons, `and`/`or` returning operands, conditional expressions, slices, list/dict/set comprehensions, generator expressions in `sum`/`min`/`max`/`any`/`all`, `lambda` as `key=` |
+| expressions | all arithmetic and comparison operators with Python's rules, chained comparisons, `and`/`or` returning operands (of any types in a condition), conditional expressions, slices, list/dict/set comprehensions, generator expressions in `sum`/`min`/`max`/`any`/`all`, `lambda` as `key=`, `default=` in `min`/`max` |
 | text | f-strings with the format mini-language (`:>8`, `:,.2f`, `:05d`, `:x`, `:%`...), `print` with `sep`/`end`, `input()` |
 | built-ins | `print len int float str repr bool abs round divmod pow chr ord input range enumerate zip reversed list set dict sorted sum min max any all` |
 | methods | str: `split join strip replace find count startswith upper lower ljust zfill isdigit`... list: `append extend insert pop remove index count sort reverse copy clear`; dict: `get keys values items pop setdefault update`; set: `add remove discard union intersection`... |
@@ -166,16 +169,16 @@ wrapped-around number.
 
 Every claim above is checked by running both languages and comparing:
 
-- [`tests/difftest.py`](tests/difftest.py) runs 51 programs ([`tests/cases`](tests/cases) and the
+- [`tests/difftest.py`](tests/difftest.py) runs 58 programs ([`tests/cases`](tests/cases) and the
   examples) under CPython and as compiled Rust, and requires identical standard output, exit
   code and last error line. Programs that must stop (`# expect: stop`) must print a prefix of
-  Python's output and exit with 3. Every program that has a plain Rust form (35 of the 51) is
+  Python's output and exit with 3. Every program that has a plain Rust form (37 of the 58) is
   also compiled that way, and must print exactly what Python prints and fail where Python
   fails.
 - [`tests/fuzz.py`](tests/fuzz.py) generates random programs, 300 statements each, around the
   places where the two languages differ: floor division and modulo of negatives, mixed int/float
   comparisons, float printing, rounding, format specs, parsing, slicing, string methods, `sum` of
-  floats. It found and fixed float repr ties, untyped integer literals and the Greek final-sigma
+  floats, `key=` functions and conditions. It found and fixed float repr ties, untyped integer literals and the Greek final-sigma
   rule in `lower()`. With `--clean` it keeps the statements that have a plain Rust form and
   checks that translation too; that found right shifts past 63 bits and `repr()` of emoji.
 - [`tests/test_refusals.py`](tests/test_refusals.py) checks that each unsupported construct is

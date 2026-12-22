@@ -951,7 +951,7 @@ class Clean:
             self.emit(f"let _ = {c.code};")
 
     def s_Assert(self, s: ast.Assert) -> None:
-        cond = self.truth(self.expr(s.test))
+        cond = self.condition(s.test).code
         if s.msg is None:
             self.emit(f"assert!({cond}, \"AssertionError\");")
         else:
@@ -1007,7 +1007,7 @@ class Clean:
         first = True
         node = s
         while True:
-            cond = self.truth(self.expr(node.test))
+            cond = self.condition(node.test).code
             self.emit(f"{'if' if first else '} else if'} {cond} {{")
             first = False
             self.ind += 1
@@ -1030,7 +1030,7 @@ class Clean:
         if isinstance(s.test, ast.Constant) and s.test.value is True:
             self.emit("loop {")
         else:
-            self.emit(f"while {self.truth(self.expr(s.test))} {{")
+            self.emit(f"while {self.condition(s.test).code} {{")
         self.ind += 1
         self.fn.loops.append((None, False))
         self.block(s.body)
@@ -1749,12 +1749,14 @@ class Clean:
     def e_Set(self, node: ast.Set) -> C:
         t = self.ty(node)
         self.uses.add("HashSet")
+        if not node.elts:  # field(default_factory=set)
+            return C("HashSet::new()", t)
         items = [self.expr(e) for e in node.elts]
         return C(f"HashSet::from([{', '.join(self.own(c, e) for c, e in zip(items, node.elts))}])", t,
                  amb=any(c.amb for c in items))
 
     def e_IfExp(self, node: ast.IfExp) -> C:
-        cond = self.truth(self.expr(node.test))
+        cond = self.condition(node.test).code
         a, b = self.expr(node.body), self.expr(node.orelse)
         t = self.ty(node)
         if t == STR:
@@ -1778,10 +1780,25 @@ class Clean:
             return f"!{par(c, ATOM)}.is_empty()"
         self.fail(None, f"a {t} used as a condition has no plain Rust form here")
 
+    def condition(self, node: ast.expr) -> C:
+        """The expression where only its truth matters, so `line and n > 3` may mix types."""
+        if isinstance(node, ast.BoolOp):
+            vals = [self.condition(v) for v in node.values]
+            sym, prec = (" && ", AND) if isinstance(node.op, ast.And) else (" || ", OR)
+            return C(sym.join(par(v, prec + 1) for v in vals), BOOL, prec=prec, pure=all(v.pure for v in vals))
+        x = self.expr(node)
+        if x.type == BOOL:
+            return x
+        code = self.truth(x)
+        return C(code, BOOL, prec=UNARY if code.startswith("!") else CMP, pure=x.pure)
+
     def e_UnaryOp(self, node: ast.UnaryOp) -> C:
         if isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant) \
                 and type(node.operand.value) in (int, float):
             return self.e_Constant(ast.Constant(-node.operand.value))
+        if isinstance(node.op, ast.Not) and isinstance(node.operand, ast.BoolOp):
+            x = self.condition(node.operand)
+            return C(f"!({x.code})", BOOL, prec=UNARY, pure=x.pure)
         x = self.expr(node.operand)
         if isinstance(node.op, ast.Not):
             t = self.truth(x)
@@ -2688,42 +2705,108 @@ class Clean:
             self.fail(node, f"the sort key reads `{r}` while it is being sorted")
         if any(isinstance(n, ast.Call) and self.call_target(n) is not None for n in ast.walk(key.body)):
             self.fail(node, "a sort key that calls a function has no plain Rust form here")
-        param = key.args.args[0].arg
-        kt = self.ty(key.body)
-        a = self.lambda_body(key, "a" if param != "b" else "x", item)
-        if has_float(kt):
-            if kt != FLOAT:
+        self.check_key(key, node)
+        amp = "&" if item.copy else ""
+        typed = self.spelled_type(node.args[0], item, "&") if node.args else ""
+        if has_float(self.ty(key.body)):
+            if self.ty(key.body) != FLOAT:
                 self.fail(node, "a sort key that holds floats has no plain Rust form here")
-            b = self.lambda_body(key, "b" if param != "a" else "y", item)
-            an = "a" if param != "b" else "x"
-            bn = "b" if param != "a" else "y"
-            cmp = f"{b}.partial_cmp(&{a})" if reverse else f"{a}.partial_cmp(&{b})"
-            return f"{target}.sort_by(|{an}, {bn}| {cmp}.expect(\"py2rs: stopped: sorting a NaN\"))"
-        p = self.local_ident(param)
-        body = self.lambda_body(key, p, item)
+            an, bn = self.pair_names(key)
+            a, b = self.lambda_body(key, an, item), self.lambda_body(key, bn, item)
+            cmp = f"{par(b, ATOM)}.partial_cmp(&{par(a, UNARY)})" if reverse else \
+                f"{par(a, ATOM)}.partial_cmp(&{par(b, UNARY)})"
+            args = f"{amp}{an}{typed}, {amp}{bn}{typed}"
+            return f"{target}.sort_by(|{args}| {cmp}.expect(\"py2rs: stopped: sorting a NaN\"))"
+        p = self.local_ident(key.args.args[0].arg)
+        body = self.lambda_body(key, p, item).code
         if reverse:
-            return f"{target}.sort_by_key(|{p}| std::cmp::Reverse({body}))"
-        return f"{target}.sort_by_key(|{p}| {body})"
+            return f"{target}.sort_by_key(|{amp}{p}{typed}| std::cmp::Reverse({body}))"
+        return f"{target}.sort_by_key(|{amp}{p}{typed}| {body})"
 
-    def lambda_body(self, lam: ast.Lambda, rust_name: str, item: Type) -> str:
-        """The key of a lambda, as an owned value, for the item named rust_name (a &T)."""
+    @staticmethod
+    def spelled_type(src: ast.expr, item: Type, amp: str) -> str:
+        """`: &i64` for the closure's argument when the items are literals: Rust would not
+        know which number type they are."""
+        return f": {amp}{rust_type(item)}" if isinstance(src, (ast.List, ast.BinOp, ast.IfExp)) else ""
+
+    def pair_names(self, lam: ast.Lambda) -> tuple[str, str]:
+        """Names for two items to compare, that hide nothing the key reads."""
+        param = lam.args.args[0].arg
+        read = {self.local_ident(n.id) for n in ast.walk(lam.body) if isinstance(n, ast.Name) and n.id != param}
+        read |= {self.b.ident(n.id) for n in ast.walk(lam.body) if isinstance(n, ast.Name) and n.id != param}
+        names = []
+        for name in ("a", "b"):
+            while name in read:
+                name += "_"
+            names.append(name)
+        return names[0], names[1]
+
+    def check_key(self, lam: ast.Lambda, call: ast.Call) -> None:
+        """Python calls the key once for every item, even for a single one; Rust's sort and
+        reduce do not. A key that can raise an error would hide it."""
+        param = lam.args.args[0].arg
+        src = call.args[0] if call.args else None
+        if isinstance(src, ast.Call) and isinstance(src.func, ast.Attribute) and src.func.attr == "keys":
+            src = src.func.value
+        own_dict = src.id if isinstance(src, ast.Name) and isinstance(self.ty(src), DictT) else None
+        if not self.never_raises(lam.body, param, own_dict):
+            self.fail(call, "this key could raise an error, and Rust does not call it for a list of one item")
+
+    def never_raises(self, node: ast.expr, param: str, own_dict: str | None) -> bool:
+        def ok(n: ast.expr) -> bool:
+            return self.never_raises(n, param, own_dict)
+
+        match node:
+            case ast.Constant() | ast.Name():
+                return True
+            case ast.Attribute(value=v) | ast.UnaryOp(operand=v):
+                return ok(v)
+            case ast.Tuple(elts=parts) | ast.BoolOp(values=parts):
+                return all(map(ok, parts))
+            case ast.IfExp(test=a, body=b, orelse=c):
+                return ok(a) and ok(b) and ok(c)
+            case ast.Compare(left=a, comparators=rest):
+                return ok(a) and all(map(ok, rest))
+            case ast.BinOp(left=a, op=op, right=b):
+                if isinstance(op, (ast.Add, ast.Sub, ast.Mult, ast.BitAnd, ast.BitOr, ast.BitXor)):
+                    return ok(a) and ok(b)
+                by = isinstance(b, ast.Constant) and type(b.value) in (int, float) and b.value > 0
+                return ok(a) and by and (isinstance(op, (ast.Div, ast.FloorDiv, ast.Mod))
+                                         or isinstance(op, ast.Pow) and self.ty(a) == INT and self.ty(b) == INT)
+            case ast.Subscript(value=v, slice=ast.Slice(lower=lo, upper=hi, step=None)):
+                return ok(v) and all(x is None or ok(x) for x in (lo, hi))
+            case ast.Subscript(value=v, slice=k):
+                if isinstance(self.ty(v), TupleT):
+                    return ok(v)
+                return isinstance(v, ast.Name) and v.id == own_dict and isinstance(k, ast.Name) and k.id == param
+            case ast.Call(func=ast.Name(id=name), args=args, keywords=[]):
+                return name in ("len", "abs", "bool") and name not in self.b.functions and all(map(ok, args))
+            case ast.Call(func=ast.Attribute(value=v, attr=name), args=args, keywords=[]):
+                safe = {STR: ("lower", "upper", "strip", "lstrip", "rstrip", "startswith", "endswith", "find", "count",
+                              "isdigit", "isalpha", "isupper", "islower", "isspace", "isalnum", "replace")}
+                t = self.ty(v)
+                return (name in safe.get(t, ()) or isinstance(t, DictT) and name == "get") \
+                    and ok(v) and all(map(ok, args))
+        return False
+
+    def lambda_body(self, lam: ast.Lambda, rust_name: str, item: Type) -> C:
+        """The key of a lambda, as an owned value, for the item named rust_name (a T that
+        copies, or a &T)."""
         param = lam.args.args[0].arg
         saved = self.fn.vars.get(param)
-        self.fn.vars[param] = Var(rust_name, item, "ref" if not item.copy else "ref")
+        self.fn.vars[param] = Var(rust_name, item, "place" if item.copy else "ref")
         try:
             c = self.expr(lam.body)
-            if c.type.copy and c.kind == "ref":
-                code = f"*{par(c, UNARY)}"
-            else:
-                if shares(c.type):
-                    self.fail(lam, "this key has no plain Rust form")
-                code = self.own(c, lam.body)
+            if shares(c.type) or not c.pure:
+                self.fail(lam, "this key has no plain Rust form")
+            code = self.own(c, lam.body)
         finally:
             if saved is None:
                 self.fn.vars.pop(param, None)
             else:
                 self.fn.vars[param] = saved
-        return code
+        prec = CAST if c.kind == "usize" else c.prec if code == c.code else ATOM
+        return C(code, c.type, prec=prec, cast=c.kind == "usize" or c.cast)
 
     def dict_method(self, obj: C, name: str, node: ast.Call) -> C:
         t = obj.type
@@ -3002,8 +3085,7 @@ class Clean:
         t = self.ty(node)
         better = "<" if which == "min" else ">"
         key = next((kw.value for kw in node.keywords if kw.arg == "key"), None)
-        if any(kw.arg not in ("key",) for kw in node.keywords):
-            self.fail(node, f"{which}() with default= has no plain Rust form here")
+        default = next((kw.value for kw in node.keywords if kw.arg == "default"), None)
         if len(node.args) >= 2:
             if key is not None:
                 self.fail(node, f"{which}() of several values with key= has no plain Rust form here")
@@ -3019,39 +3101,54 @@ class Clean:
                          FLOAT, prec=LOW)
             self.fail(node, f"{which}() of these values has no plain Rust form here")
         src = node.args[0]
-        msg = f"\"ValueError: {which}() arg is an empty sequence\""
+        end = f".expect(\"ValueError: {which}() arg is an empty sequence\")"
+        if default is not None:
+            d = self.expr(default)
+            if not d.pure or not self.never_raises(default, "", None):
+                self.fail(default, "this default= has no plain Rust form here")
+            end = f".unwrap_or({self.own(d, default)})" if t.copy else f".unwrap_or_else(|| {self.own(d, default)})"
+
+        def picked(option: str, pure: bool) -> C:
+            """The item out of an Option<&T>."""
+            if default is not None:
+                return C(f"{option}.{'copied' if t.copy else 'cloned'}(){end}", t, pure=pure)
+            if t.copy:
+                return C(f"*{option}{end}", t, prec=UNARY, pure=pure)
+            return C(f"{option}{end}.clone()", t, pure=pure)
+
         if key is not None:
             st = self.ty(src)
-            if not isinstance(st, ListT) or shares(st.item) and False:
+            if not isinstance(st, ListT) or shares(st.item):
                 self.fail(node, f"{which}() with key= of this has no plain Rust form here")
             c = self.expr(src)
-            p = self.local_ident(key.args[0].arg) if isinstance(key, ast.Lambda) else None
-            if p is None:
+            if not isinstance(key, ast.Lambda):
                 self.fail(node, "key= that is not a lambda has no plain Rust form here")
-            ka = self.lambda_body(key, "a", st.item)
-            kb = self.lambda_body(key, "b", st.item)
+            self.check_key(key, node)
+            an, bn = self.pair_names(key)
+            ka = par(self.lambda_body(key, an, st.item), CMP + 1)
+            kb = self.lambda_body(key, bn, st.item)
+            kb = f"({kb.code})" if kb.cast else par(kb, CMP + 1)  # `x as i64 < y` reads as a generic
             kt = self.ty(key.body)
             if has_float(kt) and kt != FLOAT:
                 self.fail(node, "a key that holds floats has no plain Rust form here")
-            red = f"{par(c, ATOM)}.iter().reduce(|a, b| if {kb} {better} {ka} {{ b }} else {{ a }}).expect({msg})"
-            if st.item.copy:
-                return C(f"*{red}", st.item, prec=UNARY, pure=False)
-            return C(f"{red}.clone()", st.item, pure=False)
+            typed = self.spelled_type(src, st.item, "" if t.copy else "&")
+            pick = f"reduce(|{an}{typed}, {bn}{typed}| if {kb} {better} {ka} {{ {bn} }} else {{ {an} }})"
+            if t.copy:
+                return C(f"{par(c, ATOM)}.iter().copied().{pick}{end}", t, pure=c.pure)
+            return picked(f"{par(c, ATOM)}.iter().{pick}", c.pure)
         if t in (INT, STR) or (isinstance(t, TupleT) and not has_float(t)):
             if isinstance(src, (ast.GeneratorExp, ast.ListComp)):
-                return C(f"{self.comp_iter(src)}.{which}().expect({msg})", t, pure=False)
+                return C(f"{self.comp_iter(src)}.{which}(){end}", t, pure=False)
             c = self.expr(src)
             st = c.type
             if isinstance(st, ListT):
-                if t.copy:
-                    return C(f"*{par(c, ATOM)}.iter().{which}().expect({msg})", t, prec=UNARY, pure=c.pure)
-                return C(f"{par(c, ATOM)}.iter().{which}().expect({msg}).clone()", t, pure=c.pure)
-            if st == STR:
-                return C(f"{self.recv_str(c)}.chars().{which}().expect({msg})", STR, "char", pure=c.pure)
+                return picked(f"{par(c, ATOM)}.iter().{which}()", c.pure)
+            if st == STR and default is None:
+                return C(f"{self.recv_str(c)}.chars().{which}(){end}", STR, "char", pure=c.pure)
             self.fail(node, f"{which}() of this has no plain Rust form here")
         if t == FLOAT:
             it = self.values_iter(src)
-            return C(f"{it}.reduce(|a, b| if b {better} a {{ b }} else {{ a }}).expect({msg})", FLOAT, pure=False)
+            return C(f"{it}.reduce(|a, b| if b {better} a {{ b }} else {{ a }}){end}", FLOAT, pure=False)
         self.fail(node, f"{which}() of this has no plain Rust form here")
 
     def b_any(self, node: ast.Call) -> C:
@@ -3084,8 +3181,7 @@ class Clean:
                  TupleT((INT, INT)))
 
     def b_bool(self, node: ast.Call) -> C:
-        c = self.expr(node.args[0])
-        return C(self.truth(c), BOOL, prec=CMP, pure=c.pure)
+        return self.condition(node.args[0])
 
     # ------------------------------------------------------------ comprehensions
 
@@ -3149,11 +3245,7 @@ class Clean:
                     pat = f"&{pat}" if not pat.startswith("&") else f"&{pat}"
                     if it.shape == "ref" and it.item_type.copy:
                         pass
-            c = self.expr(body)
-            if truth:
-                code = self.truth(c)
-            else:
-                code = self.own(c, body)
+            code = self.condition(body).code if truth else self.own(self.expr(body), body)
         finally:
             self.fn.vars = saved
         if pat.startswith("&") and not filter_ and it.shape == "ref" and not it.item_type.copy:

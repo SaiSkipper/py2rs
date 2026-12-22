@@ -145,6 +145,17 @@ def run_python(source: str, stdin: str) -> dict:
             "unfinished": bool(unfinished)}
 
 
+def run_linux_python(source: str, stdin: str) -> dict | None:
+    """The same program under Python in WSL, when the Rust program runs there."""
+    with tempfile.TemporaryDirectory(prefix="py2rs-") as d:
+        path = Path(d) / "program.py"
+        path.write_text(source, encoding="utf-8")
+        r = _find_toolchain().linux_python(path, stdin, RUN_TIMEOUT)
+    if r is None:
+        return None
+    return {"stdout": r.stdout, "stderr": _last_line(r.stderr), "code": r.code, "unfinished": bool(_unfinished(r))}
+
+
 _toolchain: toolchain.Toolchain | None = None
 _toolchain_lock = threading.Lock()
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -206,6 +217,14 @@ def do_run(source: str, stdin: str) -> dict:
     out["rust"] = run_rust(translated["rust"], stdin, checks=plain)
     t.join()
     py, rs = out["python"], out["rust"]
+    verdict = compare(py, rs, plain)
+    if verdict == "different" and (linux := run_linux_python(source, stdin)) \
+            and compare(linux, rs, plain) in ("same", "stopped"):
+        verdict = "linux"
+    return {"python": py, "rust": rs, "verdict": verdict}
+
+
+def compare(py: dict, rs: dict, plain: bool) -> str:
     if "error" in rs:
         verdict = "no-rust"
     elif py.get("unfinished") or rs.get("unfinished"):
@@ -218,7 +237,7 @@ def do_run(source: str, stdin: str) -> dict:
         verdict = "same"
     else:
         verdict = "different"
-    return {"python": py, "rust": rs, "verdict": verdict}
+    return verdict
 
 
 def plain_verdict(py: dict, rs: dict) -> str:

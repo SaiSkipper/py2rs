@@ -56,11 +56,21 @@ def run_python(path: Path, stdin: str) -> toolchain.Result:
 
 def check_source(name: str, source: str, stdin: str, py_path: Path, tc: toolchain.Toolchain,
                  workdir: Path, expect_stop: bool = False) -> Outcome:
+    outcome = compare(name, source, stdin, run_python(py_path, stdin), tc, workdir, expect_stop)
+    if not outcome.ok and (linux := tc.linux_python(py_path, stdin, timeout=120)):
+        # Python on Windows and the Rust program in WSL use different C libraries for float `**`.
+        again = compare(name, source, stdin, linux, tc, workdir, expect_stop)
+        if again.ok:
+            return again
+    return outcome
+
+
+def compare(name: str, source: str, stdin: str, expected: toolchain.Result, tc: toolchain.Toolchain,
+            workdir: Path, expect_stop: bool) -> Outcome:
     try:
         rust = translate(source, name)
     except Unsupported as e:
         return Outcome(name, False, "refused: " + e.render(source, name))
-    expected = run_python(py_path, stdin)
     d = workdir / Path(name).stem
     d.mkdir(parents=True, exist_ok=True)
     try:

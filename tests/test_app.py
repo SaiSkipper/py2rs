@@ -12,6 +12,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
@@ -135,6 +136,16 @@ class AppServer(unittest.TestCase):
                                             "ZeroDivisionError: division by zero\n"
                                             "note: run with `RUST_BACKTRACE=1` environment variable to "
                                             "display a backtrace\n"), "ZeroDivisionError: division by zero")
+
+    def test_float_power_of_another_c_library_is_not_a_bug(self) -> None:
+        # Windows and Linux round a few float powers differently; the Rust program follows its own system.
+        there = {"stdout": "1.8\n", "stderr": "", "code": 0, "ms": 1}
+        here = dict(there, stdout="1.5\n")
+        for linux, verdict in ((there, "linux"), (here, "different"), (None, "different")):
+            with mock.patch.object(server, "run_python", return_value=here), \
+                    mock.patch.object(server, "run_rust", return_value=there), \
+                    mock.patch.object(server, "run_linux_python", return_value=linux):
+                self.assertEqual(server.do_run("print(1.5)\n", "")["verdict"], verdict)
 
     def test_bad_length_is_refused(self) -> None:
         for length in ("-5", "lots", "3000000"):

@@ -82,6 +82,16 @@ class Toolchain:
         # input into "\r\n" before it reaches a Linux program running in WSL.
         return run_capped(self._cmd([target]), stdin.encode("utf-8"), timeout, limit)
 
+    def linux_python(self, script: Path, stdin: str = "", timeout: float = 30) -> Result | None:
+        """Run the Python program on the system the Rust program runs on, when that is WSL.
+        `x ** y` on floats comes from the system's C library, and Windows and Linux can
+        differ in the last digit. None when it is the same system, or has no Python."""
+        if not self.wsl:
+            return None
+        r = run_capped(self._cmd(["python3", "-I", "-u", "-X", "utf8", _wsl_path(script)]),
+                       stdin.encode("utf-8"), timeout)
+        return None if r.code in (126, 127) else r
+
     def run_attached(self, exe: Path) -> int:
         """Run a compiled program on this terminal: its own input and output."""
         target = _wsl_path(exe) if self.wsl else str(exe)

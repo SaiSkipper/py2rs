@@ -424,7 +424,7 @@ async function run() {
     return;
   }
   el.rsRunMeta.textContent = `${exitText(rs)}, compiled in ${seconds(rs.compile_ms)}, ran in ${seconds(rs.ms)}`;
-  const mark = res.verdict === "different" ? firstDifference(py.stdout, rs.stdout) : -1;
+  const mark = res.verdict === "different" || res.verdict === "linux" ? firstDifference(py.stdout, rs.stdout) : -1;
   renderOutput(el.pyOut, py, mark);
   const stopped = res.verdict === "stopped";
   renderOutput(el.rsOut, stopped ? { ...rs, stderr: stopText(rs.stderr) } : rs, mark, stopped ? "stop" : "err");
@@ -436,6 +436,9 @@ async function run() {
   else if (res.verdict === "unfinished") {
     const who = py.unfinished && rs.unfinished ? "Neither program finished" : `${py.unfinished ? "Python" : "Rust"} did not finish`;
     setVerdict("unfinished", "Unfinished", `${who}, so there is nothing whole to compare`);
+  }
+  else if (res.verdict === "linux") {
+    setVerdict("linux", "Same", "as Python on Linux: the last digit of a float ** depends on the system");
   }
   else setVerdict("different", "Different", "a py2rs bug: the first difference is marked");
 }

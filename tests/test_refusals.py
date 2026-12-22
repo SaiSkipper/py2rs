@@ -38,6 +38,21 @@ REFUSED: dict[str, tuple[str, int, str]] = {
     "nested function": ("def f() -> int:\n    def g() -> int:\n        return 1\n    return g()\n", 2,
                         "nested functions"),
     "match": ("match 1:\n    case 1:\n        pass\n", 1, "`match`"),
+    "int default for a float field": ("from dataclasses import dataclass\n@dataclass\nclass A:\n    x: float = 1\n", 4,
+                                      "write 1.0"),
+    "int default for a float parameter": ("def f(x: float = 2) -> float:\n    return x\n", 1, "write 2.0"),
+    "wrong container factory": ("from dataclasses import dataclass, field\n@dataclass\nclass A:\n"
+                                "    x: list[int] = field(default_factory=dict)\n", 4, "makes a dict"),
+    "other field() options": ("from dataclasses import dataclass, field\n@dataclass\nclass A:\n"
+                              "    x: int = field(default=1, repr=False)\n", 4, "field() is only supported"),
+    "own default factory": ("from dataclasses import dataclass, field\ndef make() -> list[int]:\n    return [1]\n"
+                            "@dataclass\nclass A:\n    x: list[int] = field(default_factory=make)\n", 6,
+                            "must be list, dict or set"),
+    "default= of another type": ("a = [1]\nprint(max(a, default='x'))\n", 2, "but the items are int"),
+    "default= with several values": ("print(max(1, 2, default=3))\n", 1, "takes no default="),
+    "and/or value of mixed types": ("a = [1]\nx = a and 2\n", 2, "must have the same type"),
+    "printing an object that holds a set": ("from dataclasses import dataclass\n@dataclass\nclass A:\n    s: set[int]\n"
+                                            "print(A({1}))\n", 5, "printing a set"),
     "int into float list": ("a: list[float] = [1.0]\na.append(2)\n", 2, "float"),
 }
 

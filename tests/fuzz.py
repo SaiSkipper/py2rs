@@ -226,9 +226,61 @@ def gen_truediv(r: random.Random) -> str | None:
     return f"print({ilit(a)} / {ilit(b)})"
 
 
+def items_and_key(r: random.Random) -> tuple[str, str, str]:
+    """A list, the body of a key for its items (named w), and a value like them."""
+    kind = r.choice(["int", "float", "str", "pair"])
+    n = r.choice([1, 2, 5, 9])
+    if kind == "int":
+        xs = [str(r.randint(-20, 20)) for _ in range(n)]
+        key = r.choice(["w", "-w", "abs(w)", "w % 7", "w // 3", "w * w", "(w % 3, -w)", "w > 2", "abs(w - 4)",
+                        "w / 4", "10 // w", "(w > 0, w)", "w & 6", "-w if w > 3 else w"])
+        return f"[{', '.join(xs)}]", key, str(r.randint(-5, 5))
+    if kind == "float":
+        xs = [repr(round(r.uniform(-9, 9), 1)) for _ in range(n)]
+        key = r.choice(["w", "-w", "abs(w)", "w * -0.5", "w - 1.5", "w * w", "w > 0.0", "w + 1", "1.0 / w", "w % 2.0"])
+        return f"[{', '.join(xs)}]", key, repr(round(r.uniform(-5, 5), 1))
+    if kind == "str":
+        xs = [repr("".join(r.choice("abAB z") for _ in range(r.randint(0, 5)))) for _ in range(n)]
+        key = r.choice(["w", "len(w)", "-len(w)", "w.lower()", "(len(w), w)", "w[:2]", "w.strip()", "w.count('a')",
+                        "w[0]", "w.startswith('a')", "(w.upper(), -len(w))"])
+        return f"[{', '.join(xs)}]", key, repr("".join(r.choice("abAB") for _ in range(2)))
+    xs = [f"({r.randint(0, 4)}, {''.join(r.choice('ab') for _ in range(2))!r})" for _ in range(n)]
+    key = r.choice(["w", "w[0]", "w[1]", "-w[0]", "(w[1], -w[0])", "len(w[1]) + w[0]", "w[0] % 2"])
+    return f"[{', '.join(xs)}]", key, "(9, 'z')"
+
+
+def gen_key(r: random.Random) -> str | None:
+    items, key, default = items_and_key(r)
+    try:
+        eval(f"sorted({items}, key=lambda w: {key})")
+    except (ZeroDivisionError, IndexError):
+        return None
+    key_arg = r.choice(["", f", key=lambda w: {key}", f", key=lambda w: {key}"])
+    if r.random() < 0.5:
+        return f"print(sorted({items}{key_arg}{r.choice(['', ', reverse=True'])}))"
+    end = r.choice(["", f", default={default}"])
+    if end and r.random() < 0.4:
+        items = f"[w for w in {items} if w != w]"
+    return f"print({r.choice(['min', 'max'])}({items}{key_arg}{end}))"
+
+
+def gen_condition(r: random.Random, depth: int = 0) -> str:
+    def cond(d: int) -> str:
+        if d == 0 or r.random() < 0.3:
+            return r.choice(["0", "3", "-1", "0.0", "2.5", "''", "'x'", "' '", "[1]", "1 < 2", "2 == 3.0", "True",
+                             "False", "len('ab')", "5 % 5", "'a' in 'cat'"])
+        if r.random() < 0.25:
+            return f"not ({cond(d - 1)})"
+        return f"({cond(d - 1)} {r.choice(['and', 'or'])} {cond(d - 1)})"
+
+    c = cond(3)
+    return r.choice([f"print(bool({c}))", f"print('yes' if {c} else 'no')", f"print(not {c})",
+                     f"print([n for n in range(3) if n or {c}])"])
+
+
 GENERATORS = [gen_int_op, gen_int_op, gen_divmod, gen_mixed_cmp, gen_float_op, gen_float_op, gen_pow, gen_repr,
               gen_format, gen_format, gen_round, gen_parse, gen_slice, gen_str_method, gen_str_method, gen_sum,
-              gen_truediv]
+              gen_truediv, gen_key, gen_key, gen_key, gen_condition]
 
 
 def program(seed: int, lines: int) -> str:

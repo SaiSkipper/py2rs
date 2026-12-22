@@ -931,6 +931,20 @@ pub fn max_by<T, K: PyOrd>(items: impl IntoIterator<Item = T>, what: &str, key: 
     best
 }
 
+/// `max(iterable, default=d)`.
+pub fn max_of_or<T: PyOrd>(items: impl IntoIterator<Item = T>, what: &str, default: T) -> T {
+    let mut it = items.into_iter().peekable();
+    if it.peek().is_none() { default } else { max_of(it, what) }
+}
+
+/// `max(iterable, key=f, default=d)`.
+pub fn max_by_or<T, K: PyOrd>(
+    items: impl IntoIterator<Item = T>, what: &str, key: impl Fn(&T) -> K, default: T,
+) -> T {
+    let mut it = items.into_iter().peekable();
+    if it.peek().is_none() { default } else { max_by(it, what, key) }
+}
+
 /// `sum(ints)`.
 pub fn sum_int(items: impl IntoIterator<Item = i64>) -> i64 {
     items.into_iter().fold(0, add)
