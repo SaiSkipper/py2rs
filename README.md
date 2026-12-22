@@ -151,7 +151,8 @@ Unicode tables in plain Rust, which may be a newer Unicode version than your Pyt
 
 Errors behave like Python's: an `IndexError`, `KeyError`, `ZeroDivisionError`, failed `assert`,
 `ValueError` from `int("x")`, a list changed while sorting or a dict while looping over it, all
-end the Rust program with Python's last traceback line and exit code 1.
+end the Rust program with Python's last traceback line and exit code 1. The wording is that of
+Python 3.14; older versions word a few messages differently, such as the one for `1 // 0`.
 
 ## What it refuses
 

@@ -2,7 +2,7 @@
 
 
 def inverse(xs: list[int]) -> list[int]:
-    return sorted(xs, key=lambda w: 10 // w)
+    return sorted(xs, key=lambda w: 10 / w)
 
 
 print(inverse([5, 2, 1]))
