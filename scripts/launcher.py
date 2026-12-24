@@ -33,15 +33,30 @@ def check(folder: Path) -> None:
         raise RuntimeError("the page is not packed")
 
 
+def show(error: Exception) -> None:
+    """Say why the app could not start: it has no console to print to, and its window is a web page."""
+    if sys.stderr:
+        traceback.print_exception(error)
+    if sys.platform == "win32":
+        import ctypes
+
+        text = f"py2rs could not start because of an unexpected error:\n\n{type(error).__name__}: {error}"
+        ctypes.windll.user32.MessageBoxW(None, text, "py2rs", 0x10)  # 0x10: the error picture
+
+
 def main() -> int:
     if sys.argv[1:2] == ["--run-program"]:  # a Python program that the app wants to run (py2rs/app/program.py)
         from py2rs.app import program
 
         program.main(sys.argv[2])
     if sys.argv[1:2] != ["--check"]:
-        from py2rs.app import server
+        try:
+            from py2rs.app import server
 
-        return server.main()
+            return server.main()
+        except Exception as error:
+            show(error)
+            return 1
     folder = Path(sys.argv[2])
     folder.mkdir(parents=True, exist_ok=True)
     try:

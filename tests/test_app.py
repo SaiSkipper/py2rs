@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -224,6 +225,14 @@ class ProgramRunner(unittest.TestCase):
                 path = Path(folder) / "program.py"
                 path.write_text(source, encoding="utf-8")
                 self.both(path)
+
+    def test_an_error_at_the_start_is_shown(self) -> None:
+        start = runpy.run_path(str(ROOT / "scripts" / "launcher.py"))["main"]
+        shown: list[Exception] = []
+        with (mock.patch.object(sys, "argv", ["Py2rs.exe"]), mock.patch.dict(start.__globals__, show=shown.append),
+              mock.patch.object(server, "main", side_effect=OSError("no port"))):
+            self.assertEqual(start(), 1)
+        self.assertEqual(str(shown[0]), "no port")
 
     def test_the_download_starts_itself(self) -> None:
         self.assertIn("-I", program.command("a.py"))
