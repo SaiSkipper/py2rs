@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -19,7 +20,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from http.server import ThreadingHTTPServer  # noqa: E402
 
-from py2rs.app import server  # noqa: E402
+from py2rs.app import program, server  # noqa: E402
 
 
 class AppServer(unittest.TestCase):
@@ -194,6 +195,40 @@ class AppServer(unittest.TestCase):
         status, body = self.request("POST", "/api/examples", {})
         names = [e["name"] for e in json.loads(body)["examples"]]
         self.assertEqual(names, server.EXAMPLE_ORDER)
+
+
+class ProgramRunner(unittest.TestCase):
+    """The Windows download runs the Python side inside itself: that must give what python.exe gives."""
+
+    INPUT = "3\r\nنعم é\r\n".encode()
+
+    def both(self, path: Path) -> None:
+        start = (f"import sys; sys.path.insert(0, {str(ROOT / 'src')!r}); "
+                 "from py2rs.app import program; program.main(sys.argv[1])")
+        real, ours = (
+            subprocess.run([*command, str(path)], input=self.INPUT, capture_output=True, timeout=60)
+            for command in ([sys.executable, "-I", "-u", "-X", "utf8"], [sys.executable, "-c", start]))
+        last = [r.stderr.decode().strip().splitlines()[-1:] for r in (real, ours)]
+        self.assertEqual((ours.stdout, ours.returncode, last[1]), (real.stdout, real.returncode, last[0]), path.name)
+
+    def test_the_examples(self) -> None:
+        for path in sorted((ROOT / "src" / "py2rs" / "examples").glob("*.py")):
+            self.both(path)
+
+    def test_input_letters_exits_and_errors(self) -> None:
+        for source in ("n = int(input())\nprint(n, input(), '✓ ع')",
+                       "import sys\nprint('a')\nsys.exit(3)", "raise SystemExit('سبب')",
+                       "print('x')\nraise ValueError('ع')",
+                       "def f(n: int) -> int:\n    return f(n + 1)\nf(0)", "x = (", "print(__name__)\nexit(-1)"):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "program.py"
+                path.write_text(source, encoding="utf-8")
+                self.both(path)
+
+    def test_the_download_starts_itself(self) -> None:
+        self.assertIn("-I", program.command("a.py"))
+        with mock.patch.object(sys, "frozen", True, create=True):
+            self.assertEqual(program.command("a.py"), [sys.executable, program.FLAG, "a.py"])
 
 
 if __name__ == "__main__":

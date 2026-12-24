@@ -25,6 +25,7 @@ from pathlib import Path
 from .. import __version__, clean_helpers, toolchain
 from ..errors import Unsupported
 from ..clean import HELPERS_MARK, translate_clean
+from . import program
 
 HERE = Path(__file__).resolve().parent
 STATIC = HERE / "static"
@@ -137,8 +138,7 @@ def run_python(source: str, stdin: str) -> dict:
         # -I: isolated (no PYTHON* variables, no user site), -X utf8: UTF-8
         # input and output, -u: unbuffered like Rust's line-buffered stdout, so
         # a program stopped for time still shows what it printed.
-        r = toolchain.run_capped([sys.executable, "-I", "-u", "-X", "utf8", str(path)], stdin.encode("utf-8"),
-                                 RUN_TIMEOUT, cwd=d)
+        r = toolchain.run_capped(program.command(str(path)), stdin.encode("utf-8"), RUN_TIMEOUT, cwd=d)
         ms = round((time.perf_counter() - start) * 1000)
     unfinished = _unfinished(r)
     return {"stdout": r.stdout, "stderr": unfinished or _last_line(r.stderr), "code": r.code, "ms": ms,

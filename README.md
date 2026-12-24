@@ -190,6 +190,15 @@ Every claim above is checked by running both languages and comparing:
 CI runs all three on every push, with Python 3.12 to 3.14 and stable Rust, and lints with
 [ruff](https://docs.astral.sh/ruff/).
 
+## Download for Windows
+
+**[Download Py2rs-windows.zip](https://github.com/SaiSkipper/py2rs/releases/latest/download/Py2rs-windows.zip)**,
+extract it and start `Py2rs.exe`. Python is not needed.
+It translates, and runs the Python side, on its own. To run the Rust side too, it needs `rustc` in WSL (see below).
+
+The program is built from this code by [GitHub Actions](.github/workflows/release.yml), but it is not signed with a
+paid certificate. Windows may warn about it, and Smart App Control refuses to start it. If so, use Python as below.
+
 ## Install and run
 
 You need Python 3.12 or newer, and `rustc` to run the translated programs (not to translate).

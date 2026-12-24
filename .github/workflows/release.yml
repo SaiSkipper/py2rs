@@ -1,0 +1,44 @@
+name: Release
+
+# A tag like v1.1.0 builds the Windows program, tries it and publishes it. Started by hand, it only builds and tries it.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e "." "pyinstaller>=6.11"
+      - run: python scripts/build_exe.py
+      - name: Try the packed program
+        timeout-minutes: 3
+        run: |
+          $check = Join-Path $env:RUNNER_TEMP "check"
+          $run = Start-Process "dist/Py2rs/Py2rs.exe" -ArgumentList "--check", $check -Wait -PassThru
+          if (Test-Path "$check/error.txt") { Get-Content "$check/error.txt" }
+          if ($run.ExitCode -ne 0 -or -not (Test-Path "$check/ok.txt")) { exit 1 }
+      - run: Copy-Item LICENSE "dist/Py2rs/LICENSE.txt"
+      - run: Compress-Archive -Path "dist/Py2rs" -DestinationPath Py2rs-windows.zip
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: Py2rs-windows.zip
+          body: |
+            **py2rs for Windows.** Python is not needed.
+
+            1. Download `Py2rs-windows.zip` below and extract it.
+            2. Open the `Py2rs` folder and start `Py2rs.exe`.
+
+            It translates, and runs the Python side, on its own. To run the Rust side too, it needs `rustc` in WSL (see the README).
+
+            The program is not signed with a paid certificate, so Windows may warn about it or, with Smart App Control
+            on, refuse to start it. In that case use the Python version from the README.

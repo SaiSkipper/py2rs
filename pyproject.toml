@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "py2rs"
-version = "0.1.0"
+version = "0.2.0"
 description = "Translate typed Python into Rust that behaves exactly the same, or refuse with the line and the reason."
 readme = "README.md"
 license = "MIT"
