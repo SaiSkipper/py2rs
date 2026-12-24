@@ -25,7 +25,8 @@ def command(path: str) -> list[str]:
 def run(path: str) -> int:
     """Run the file and give its exit code. Errors end up on stderr as Python prints them."""
     # A program with a window starts without these three, although the pipes are there.
-    sys.stdin = io.TextIOWrapper(open(0, "rb", closefd=False), "utf-8", "surrogateescape")
+    newline = None if os.name == "nt" else "\n"  # only on Windows does Python read \r\n as one line end
+    sys.stdin = io.TextIOWrapper(open(0, "rb", closefd=False), "utf-8", "surrogateescape", newline)
     sys.stdout = io.TextIOWrapper(open(1, "wb", 0, closefd=False), "utf-8", "surrogateescape", write_through=True)
     sys.stderr = io.TextIOWrapper(open(2, "wb", 0, closefd=False), "utf-8", "backslashreplace", write_through=True)
     sys.argv = [path]
